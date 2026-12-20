@@ -13,19 +13,9 @@ DataHypGen is a multi-agent system for generating research hypotheses from geosp
 3. **Check resources and design the study.** The system matches research requirements to specific data products, verifies access and availability, and refines the data configuration, analysis steps, validation methods, and conditions that would falsify the hypothesis. Users carry out the experiments described in the resulting plan.
 4. **Evaluate proposals independently.** The benchmark uses reference sets and a knowledge graph to report separate scores for Alignment, Depth, and resource feasibility (ResourceCheck).
 
-## Web demo
+## Web demo · [Open the live demo](https://huluuu0725-tech.github.io/DataHypGen/)
 
-![DataHypGen interactive web page]
-
-The interactive page is [`docs/index.html`](docs/index.html). GitHub displays `.html` files as source, so open it locally to run the scripts and interactions:
-
-```bash
-cd asset
-python3 -m http.server 8000
-# then open http://localhost:8000/index_v3.html
-```
-
-To publish the page online, enable GitHub Pages for this repository with **Source = main / asset**, and rename `index_v3.html` to `index.html`. The live demo will then be available at `https://huluuu0725-tech.github.io/DataHypGen/`.
+![DataHypGen interactive web page](docs/web_preview.png)
 
 ## Project structure
 
