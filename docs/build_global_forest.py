@@ -63,7 +63,7 @@ def export():
             "Run": session_id, "Source": str(path.relative_to(REPO)),
             "Metadata": context, "Features": portrait.get("dataset_features"),
             "Statistical analysis": portrait.get("analysis"),
-            "Portrait": portrait.get("portrait_text")})
+            "Profiling": portrait.get("portrait_text")})
         gaps = data.get("domain_knowledge", {}).get("gaps")
         raw = data.get("literature_review_raw")
         literature = add(profile, "Literature & Gap Synthesis", "literature", {
