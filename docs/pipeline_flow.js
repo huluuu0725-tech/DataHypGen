@@ -10,8 +10,8 @@
   const blue = "#1b4965", teal = "#0d9488", green = "#65a30d", orange = "#f97316", slate = "#64748b";
   const duration = [5200, 5600, 6000, 6200];
   const subtitles = [
-    "Stage 1 · Scan raw datasets into a clean, structured Dataset Portrait (variables, scope & anomalies)",
-    "Stage 2 · Driven by the Dataset Portrait, cluster papers into 3 hubs (Methods, Signals, Gaps) to generate 5 Ideas",
+    "Stage 1 · Scan raw datasets into a clean, structured Dataset Profiling (variables, scope & anomalies)",
+    "Stage 2 · Driven by the Dataset Profiling, cluster papers into 3 hubs (Methods, Signals, Gaps) to generate 5 Ideas",
     "Stage 3 · Socratic dual-tree optimization: Dataset → 5 Ideas → Feasibility & Value branches → 3 dimensions each",
     "Stage 4 · Draft proposals for the 5 mature hypotheses and send via conveyor belt for ResourceCheck verification"
   ];
@@ -60,9 +60,9 @@
   `);
 
   const scenes = [
-    // 01: Visual Dataset Profiling -> Portrait
+    // 01: Visual Dataset Profiling
     p => {
-      let out = header(1, "Dataset Portrait");
+      let out = header(1, "Dataset Profiling");
 
       // Left: Raw multi-layer dataset icon (map grid + table + wave)
       out += at(105, 128, `
@@ -94,7 +94,7 @@
         }
       });
 
-      // Right: Clean Portrait Sheet (no wireframe wall of text!)
+      // Right: Clean Profiling Sheet (no wireframe wall of text!)
       const outP = clamp((p - 0.35) * 2.2);
       tokens.forEach(([, ty, , col]) => {
         out += wire([538, ty], [655, 182], outP, col, outP > 0.3);
@@ -108,20 +108,20 @@
           <path d="M56 28h54M56 40h38" stroke="${blue}" stroke-width="2.4" stroke-linecap="round"/>
           <path d="M18 72h92M18 92h74M18 112h84" stroke="#94a3b8" stroke-width="2.4" stroke-linecap="round"/>
           <rect x="18" y="126" width="60" height="8" rx="4" fill="${teal}" opacity="0.3"/>
-          ${label(64, 174, "Dataset Portrait", 12.5, `text-anchor="middle" font-weight="700" fill="${teal}"`)}
+          ${label(64, 174, "Dataset Profiling", 12.5, `text-anchor="middle" font-weight="700" fill="${teal}"`)}
         `, `opacity="${clamp((outP - 0.2) * 2)}"`);
         out += ring(726, 184, (p * 2.4) % 1, teal);
       }
-      return out + label(30, 340, "Raw multi-modal data → Scanned → Grounded Dataset Portrait", 12.5, 'class="bench-mono"');
+      return out + label(30, 340, "Raw multi-modal data → Scanned → Grounded Dataset Profiling", 12.5, 'class="bench-mono"');
     },
 
     // 02: Data-Driven Clustering -> 5 Candidate Ideas
     p => {
       let out = header(2, "Data-Driven Idea Generation");
 
-      // Left PRIMARY DRIVER: Dataset Portrait node
+      // Left PRIMARY DRIVER: Dataset Profiling node
       out += node(112, 188, 32, "Data", teal, teal, "#fff");
-      out += label(112, 238, "Dataset Portrait", 12, `text-anchor="middle" font-weight="700" fill="${teal}"`);
+      out += label(112, 238, "Dataset Profiling", 12, `text-anchor="middle" font-weight="700" fill="${teal}"`);
       out += label(112, 254, "(Primary Driver)", 10.5, 'text-anchor="middle" fill="#64748b"');
       out += ring(112, 188, (p * 2.2) % 1, teal);
 
@@ -178,7 +178,7 @@
           }
         });
       }
-      return out + label(30, 340, "Dataset Portrait drives 3 knowledge clusters (lit as context) → 5 Initial Ideas V₀", 12, 'class="bench-mono"');
+      return out + label(30, 340, "Dataset Profiling drives 3 knowledge clusters (lit as context) → 5 Initial Ideas V₀", 12, 'class="bench-mono"');
     },
 
     // 03: Socratic Dual-Tree Optimization (Dataset -> 5 Ideas -> Dual Branches -> 3 Dimensions Each)
