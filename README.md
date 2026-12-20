@@ -17,7 +17,7 @@ DataHypGen is a multi-agent system for generating research hypotheses from geosp
 
 ![DataHypGen interactive web page]
 
-The interactive page is [`asset/index.html`](asset/index.html). GitHub displays `.html` files as source, so open it locally to run the scripts and interactions:
+The interactive page is [`docs/index.html`](docs/index.html). GitHub displays `.html` files as source, so open it locally to run the scripts and interactions:
 
 ```bash
 cd asset
