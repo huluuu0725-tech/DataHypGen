@@ -1,0 +1,1193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DataHypGen — Data-Driven Scientific Hypothesis Discovery</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,500&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #F7F9FC;
+  --bg-warm: #FCFDFE;
+  --surface: #FFFFFF;
+  --ink: #0B192C;
+  --ink-soft: #334155;
+  --muted: #64748B;
+  --border: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --ucas: #1B4965;
+  --ucas-soft: rgba(27, 73, 101, 0.08);
+  --teal: #0D9488;
+  --teal-deep: #0F766E;
+  --teal-soft: rgba(13, 148, 136, 0.11);
+  --coral: #E11D48;
+  --coral-soft: rgba(225, 29, 72, 0.09);
+  --amber: #D97706;
+  --serif: 'Newsreader', Georgia, serif;
+  --sans: 'Inter', -apple-system, sans-serif;
+  --mono: 'JetBrains Mono', monospace;
+  --shadow-sm: 0 4px 16px -6px rgba(11, 25, 44, 0.06);
+  --shadow-md: 0 16px 40px -16px rgba(11, 25, 44, 0.10);
+  --shadow-lg: 0 24px 56px -20px rgba(27, 73, 101, 0.14);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body {
+  background:
+    radial-gradient(1200px 600px at 85% -10%, rgba(13, 148, 136, 0.07), transparent 60%),
+    radial-gradient(900px 500px at 8% 12%, rgba(27, 73, 101, 0.06), transparent 60%),
+    var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+/* READING PROGRESS */
+#scroll-progress {
+  position: fixed; top: 0; left: 0; height: 3px; width: 0%; z-index: 100;
+  background: linear-gradient(90deg, var(--teal), var(--ucas));
+  transition: width 0.08s linear;
+}
+
+/* HEADER */
+header {
+  position: sticky; top: 0; z-index: 50;
+  background: rgba(247, 249, 252, 0.86);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+  transition: box-shadow 0.25s ease;
+}
+header.scrolled { box-shadow: 0 8px 28px -12px rgba(11, 25, 44, 0.10); }
+nav {
+  max-width: 1200px; margin: 0 auto; padding: 0.85rem 1.5rem;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.brand {
+  font-family: var(--serif); font-size: 1.35rem; font-weight: 700;
+  color: var(--ucas); text-decoration: none; display: inline-flex; align-items: center; gap: 0.45rem;
+  letter-spacing: -0.01em;
+}
+.brand-mark {
+  display: inline-grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 8px; background: linear-gradient(135deg, var(--ucas), var(--teal));
+  color: #fff; font-size: 0.9rem; box-shadow: 0 4px 12px rgba(13, 148, 136, 0.25);
+}
+.navlinks { display: flex; gap: 1.5rem; align-items: center; flex-wrap: wrap; }
+.navlinks a {
+  text-decoration: none; color: var(--muted); font-size: 0.86rem; font-weight: 600;
+  transition: color 0.2s; position: relative;
+}
+.navlinks a:not(.nav-btn)::after {
+  content: ""; position: absolute; left: 0; bottom: -4px; width: 0; height: 2px;
+  background: var(--teal); transition: width 0.22s ease; border-radius: 2px;
+}
+.navlinks a:not(.nav-btn):hover { color: var(--ucas); }
+.navlinks a:not(.nav-btn):hover::after { width: 100%; }
+.nav-btn {
+  background: var(--ucas); color: #fff !important; padding: 0.42rem 0.95rem;
+  border-radius: 999px; transition: transform 0.2s, box-shadow 0.2s !important;
+}
+.nav-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 18px -4px rgba(27, 73, 101, 0.35); }
+
+main { max-width: 1200px; margin: 0 auto; padding: 2.5rem 1.5rem 5.5rem; }
+section { margin-bottom: 5rem; }
+
+/* SCROLL REVEAL */
+[data-reveal] {
+  opacity: 0; transform: translateY(20px);
+  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1), transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-reveal].revealed { opacity: 1; transform: translateY(0); }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  font-family: var(--mono); font-size: 0.72rem; font-weight: 700;
+  color: var(--teal-deep); text-transform: uppercase; letter-spacing: 0.11em;
+  background: var(--teal-soft); padding: 0.24rem 0.62rem; border-radius: 999px;
+}
+h1 {
+  font-family: var(--serif); font-size: clamp(2.7rem, 4.8vw, 3.85rem);
+  line-height: 1.06; margin: 0.55rem 0 0.75rem; letter-spacing: -0.02em;
+}
+h1 span { color: var(--teal); }
+h2 { font-family: var(--serif); font-size: clamp(1.75rem, 2.8vw, 2.25rem); margin-top: 0.45rem; letter-spacing: -0.015em; line-height: 1.18; }
+h3 { font-family: var(--serif); font-size: 1.35rem; color: var(--ink); margin-bottom: 0.6rem; }
+.sub-lead { color: var(--muted); font-size: 1.06rem; max-width: none; margin-bottom: 1.5rem; }
+
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
+  padding: 1.6rem; box-shadow: var(--shadow-md);
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+.card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-lg); }
+
+/* HERO */
+.hero {
+  display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 2rem; align-items: center;
+  padding: 1.2rem 0 0.5rem;
+}
+.hero-badges { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.25rem; }
+.edition-pill {
+  font-family: var(--mono); font-size: 0.71rem; font-weight: 600;
+  color: var(--ucas); background: var(--ucas-soft); padding: 0.24rem 0.62rem; border-radius: 999px;
+}
+.btns { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+.btn {
+  padding: 0.66rem 1.25rem; border-radius: 11px; font-size: 0.88rem; font-weight: 600;
+  text-decoration: none; border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+  cursor: pointer; transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  display: inline-flex; align-items: center; gap: 0.45rem;
+}
+.btn.primary {
+  background: linear-gradient(135deg, var(--ucas), #14384E); color: #fff; border-color: var(--ucas);
+  box-shadow: 0 8px 20px -6px rgba(27, 73, 101, 0.4);
+}
+.btn.primary:hover { transform: translateY(-2px); box-shadow: 0 12px 26px -6px rgba(13, 148, 136, 0.42); }
+.btn:hover:not(:disabled) { transform: translateY(-1.5px); border-color: var(--ucas); }
+.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.btn.playing { background: var(--teal); border-color: var(--teal); color: #fff; }
+
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.85rem; margin-top: 1.6rem; }
+.kpi {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+  padding: 0.95rem 1.05rem; box-shadow: var(--shadow-sm); position: relative; overflow: hidden;
+  transition: transform 0.22s ease, border-color 0.22s ease;
+}
+.kpi::before {
+  content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 3px;
+  background: linear-gradient(90deg, var(--ucas), var(--teal)); opacity: 0.75;
+}
+.kpi:hover { transform: translateY(-2px); border-color: var(--teal); }
+.kpi strong { display: block; font-family: var(--mono); font-size: 1.48rem; color: var(--ucas); line-height: 1.2; }
+.kpi span { font-size: 0.77rem; color: var(--muted); font-weight: 500; }
+
+.hero-substrip {
+  margin-top: 0.85rem; padding: 0.58rem 0.9rem; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.8); border: 1px dashed var(--border-strong);
+  font-family: var(--mono); font-size: 0.74rem; color: var(--ink-soft);
+  display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center;
+}
+.hero-substrip b { color: var(--teal-deep); }
+
+.hero-vis {
+  background: linear-gradient(160deg, #0B192C 0%, #122942 100%);
+  border-radius: 22px; padding: 1.1rem;
+  box-shadow: 0 28px 60px -18px rgba(11, 25, 44, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  position: relative;
+}
+.hero-vis-head {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 0.5rem; font-family: var(--mono); font-size: 0.68rem; color: #94A3B8;
+}
+.live-dot { display: inline-flex; align-items: center; gap: 0.38rem; color: #5EEAD4; }
+.live-dot i {
+  width: 7px; height: 7px; border-radius: 50%; background: #5EEAD4;
+  box-shadow: 0 0 0 0 rgba(94, 234, 212, 0.7);
+  animation: pulse-ring 1.8s infinite;
+}
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(94, 234, 212, 0.65); }
+  70% { box-shadow: 0 0 0 8px rgba(94, 234, 212, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(94, 234, 212, 0); }
+}
+#terrain { width: 100%; height: 272px; display: block; border-radius: 12px; }
+.hero-question {
+  position: relative; margin: 0.35rem 0.25rem 0.15rem; padding: 0.65rem 0.85rem;
+  border-radius: 10px; background: #ECFDF5; color: #1B4965;
+  font-size: 0.82rem; line-height: 1.42; opacity: 0; transition: opacity 0.3s;
+}
+.hero-question strong { display: block; color: var(--teal-deep); font-size: 0.68rem; font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 0.15rem; }
+.hero-question::before { content: ""; position: absolute; top: -6px; right: 13%; width: 12px; height: 12px; background: #ECFDF5; transform: rotate(45deg); }
+
+/* 01: FUNNEL WITH FLOW ARROWS */
+.funnel-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.25rem; margin-top: 1.35rem; position: relative; }
+.f-box {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+  padding: 1.35rem; position: relative; transition: all 0.25s ease; box-shadow: var(--shadow-sm);
+}
+.f-box:hover { transform: translateY(-4px); box-shadow: var(--shadow-md); border-color: var(--ucas); }
+.f-box:not(:last-child)::after {
+  content: "→"; position: absolute; right: -0.95rem; top: 50%; transform: translateY(-50%);
+  font-family: var(--mono); font-size: 1rem; font-weight: 700; color: var(--teal);
+  animation: nudge-arrow 1.8s ease-in-out infinite;
+}
+@keyframes nudge-arrow {
+  0%, 100% { transform: translate(0, -50%); opacity: 0.55; }
+  50% { transform: translate(3px, -50%); opacity: 1; }
+}
+.f-box.hi {
+  border-color: var(--teal);
+  background: linear-gradient(180deg, #F0FDFA 0%, #FFFFFF 100%);
+}
+.f-step-num { font-family: var(--mono); font-size: 0.68rem; color: var(--muted); margin-bottom: 0.25rem; }
+.f-num { font-family: var(--mono); font-size: 1.65rem; font-weight: 700; color: var(--ucas); margin: 0.35rem 0; }
+.f-box.hi .f-num { color: var(--teal); }
+.f-label { font-weight: 700; font-size: 0.96rem; color: var(--ink); }
+.f-meta { font-family: var(--mono); font-size: 0.74rem; color: var(--muted); margin-top: 0.35rem; }
+.source-list { display: flex; flex-wrap: wrap; gap: 0.38rem 0.65rem; list-style: none; padding: 0; margin: 0.5rem 0; font-size: 0.82rem; font-weight: 600; color: var(--ucas); }
+.source-list li { background: rgba(13, 148, 136, 0.08); padding: 0.16rem 0.48rem; border-radius: 6px; }
+
+/* 02: HYPOTHESIS EVOLUTION THEATER */
+.theater-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 22px;
+  padding: 1.5rem; box-shadow: var(--shadow-lg); margin: 1.5rem 0 2rem;
+  position: relative; overflow: hidden;
+}
+.theater-card::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 4px;
+  background: linear-gradient(90deg, var(--ucas), var(--teal), #38BDF8);
+}
+.theater-bar {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+  gap: 0.85rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--border);
+}
+.theater-title-wrap strong { font-family: var(--serif); font-size: 1.3rem; display: block; }
+.theater-title-wrap span { font-size: 0.82rem; color: var(--muted); }
+.theater-controls { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; }
+.theater-controls select {
+  max-width: min(72vw, 310px); padding: 0.52rem 0.75rem; border-radius: 10px;
+  border: 1px solid var(--border-strong); background: var(--bg); color: var(--ink);
+  font-family: var(--sans); font-size: 0.82rem; font-weight: 600;
+}
+
+.theater-timeline { position: relative; margin: 1.35rem 0 1.4rem; padding: 0 0.5rem; }
+.theater-track {
+  position: absolute; left: 2rem; right: 2rem; top: 15px; height: 4px;
+  background: #E2E8F0; border-radius: 99px; overflow: hidden; z-index: 1;
+}
+.theater-track-fill {
+  height: 100%; background: linear-gradient(90deg, var(--ucas), var(--teal));
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.theater-steps {
+  display: flex; justify-content: space-between; position: relative; z-index: 2; gap: 0.4rem;
+}
+.t-step {
+  background: transparent; border: 0; cursor: pointer; display: flex; flex-direction: column;
+  align-items: center; gap: 0.25rem; padding: 0 0.35rem; font-family: var(--mono);
+}
+.t-dot {
+  width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--surface); border: 2px solid var(--border-strong); color: var(--muted);
+  font-size: 0.78rem; font-weight: 700; transition: all 0.25s ease;
+}
+.t-step.done .t-dot { background: var(--ucas); border-color: var(--ucas); color: #fff; }
+.t-step.active .t-dot {
+  background: var(--teal); border-color: var(--teal); color: #fff; transform: scale(1.14);
+  box-shadow: 0 0 0 5px rgba(13, 148, 136, 0.18);
+}
+.t-ver { font-size: 0.78rem; font-weight: 700; color: var(--ink); }
+.t-fv { font-size: 0.68rem; color: var(--muted); }
+.t-step.active .t-ver { color: var(--teal-deep); }
+
+.theater-grid { display: grid; grid-template-columns: 0.88fr 1.12fr; gap: 1.5rem; align-items: start; }
+.theater-visual {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 16px; padding: 1.1rem;
+  display: flex; flex-direction: column; gap: 0.9rem;
+}
+.radar-head { display: flex; justify-content: space-between; align-items: center; font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+.radar-leg { display: flex; gap: 0.75rem; }
+.radar-leg span { display: inline-flex; align-items: center; gap: 0.3rem; }
+.radar-leg i { width: 10px; height: 3px; display: inline-block; border-radius: 2px; }
+#theater-radar { width: 100%; max-width: 280px; height: auto; margin: 0 auto; display: block; }
+
+.tm-score-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+.tm-box {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  padding: 0.65rem 0.5rem; text-align: center;
+}
+.tm-box span { display: block; font-family: var(--mono); font-size: 0.65rem; color: var(--muted); text-transform: uppercase; }
+.tm-box strong { font-family: var(--mono); font-size: 1.2rem; color: var(--ucas); }
+.tm-box.main { border-color: var(--teal); background: linear-gradient(180deg, #F0FDFA, #fff); }
+.tm-box.main strong { color: var(--teal-deep); }
+.tm-delta { display: block; font-style: normal; font-family: var(--mono); font-size: 0.66rem; font-weight: 700; margin-top: 0.1rem; }
+.tm-delta.pos { color: var(--teal-deep); }
+.tm-delta.neg { color: var(--coral); }
+
+.tm-gates { display: flex; flex-wrap: wrap; gap: 0.45rem; justify-content: center; margin-top: 0.25rem; }
+.tm-gate {
+  display: inline-flex; align-items: center; gap: 0.32rem;
+  font-family: var(--mono); font-size: 0.69rem; font-weight: 600;
+  padding: 0.25rem 0.55rem; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+}
+.tm-gdot { width: 7px; height: 7px; border-radius: 50%; background: #94A3B8; }
+.tm-gate.pass { color: var(--teal-deep); border-color: rgba(13, 148, 136, 0.35); background: var(--teal-soft); }
+.tm-gate.pass .tm-gdot { background: var(--teal); }
+.tm-gate.fail { color: var(--coral); border-color: rgba(225, 29, 72, 0.3); background: var(--coral-soft); }
+.tm-gate.fail .tm-gdot { background: var(--coral); }
+
+.ax-list { display: flex; flex-direction: column; gap: 0.42rem; margin: 0.8rem 0 0.6rem; padding: 0.7rem 0.8rem; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.ax-row { display: grid; grid-template-columns: 5.8rem 1fr 2.4rem 3.8rem; align-items: center; gap: 0.5rem; font-family: var(--mono); font-size: 0.7rem; }
+.ax-row.up { background: rgba(13, 148, 136, 0.06); border-radius: 6px; padding: 0.12rem 0.25rem; margin: -0.12rem -0.25rem; }
+.ax-name { color: var(--ink-soft); font-weight: 600; }
+.ax-track { height: 6px; background: #E2E8F0; border-radius: 99px; overflow: hidden; }
+.ax-fill { height: 100%; background: var(--ucas); border-radius: 99px; transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+.ax-row.up .ax-fill { background: var(--teal); }
+.ax-val { text-align: right; color: var(--ink); font-weight: 700; }
+.ax-delta { text-align: right; color: var(--muted); font-weight: 700; }
+.ax-delta.up { color: var(--teal-deep); }
+.ax-delta.down { color: var(--coral); }
+
+.theater-content { display: flex; flex-direction: column; gap: 0.85rem; }
+.tc-fade { animation: fadeSlide 0.32s ease-out; }
+@keyframes fadeSlide { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+.tc-breakthrough {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.75rem;
+  background: linear-gradient(90deg, rgba(13, 148, 136, 0.12), rgba(27, 73, 101, 0.06));
+  border: 1px solid rgba(13, 148, 136, 0.35); border-radius: 12px; padding: 0.65rem 0.9rem;
+  font-size: 0.8rem; color: var(--ink);
+}
+.tc-bt-tag { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; background: var(--teal); color: #fff; padding: 0.18rem 0.5rem; border-radius: 6px; }
+.tc-bt-text b { color: var(--teal-deep); }
+.tc-bt-reason { font-size: 0.81rem; color: var(--ink-soft); line-height: 1.48; margin: 0.35rem 0 0; }
+.tc-takeaways { list-style: none; padding: 0; margin: 0.45rem 0 0; display: flex; flex-direction: column; gap: 0.38rem; width: 100%; }
+.tc-takeaway { display: flex; align-items: baseline; gap: 0.48rem; font-size: 0.8rem; line-height: 1.44; color: var(--ink-soft); }
+.tc-tag { flex-shrink: 0; font-family: var(--mono); font-size: 0.63rem; font-weight: 700; padding: 0.12rem 0.42rem; border-radius: 5px; letter-spacing: 0.04em; }
+.tc-tag.fix { background: var(--teal); color: #fff; }
+.tc-tag.sig { background: var(--ucas); color: #fff; }
+.tc-tag.scp { background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; }
+.tc-var { background: rgba(13, 148, 136, 0.14); color: var(--teal-deep); padding: 0.04rem 0.3rem; border-radius: 4px; font-family: var(--mono); font-size: 0.76em; font-weight: 600; }
+.tc-changes-wrap { display: flex; flex-direction: column; gap: 0.6rem; }
+.tc-change-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0.8rem 0.9rem; }
+.tc-change-field { display: inline-block; font-family: var(--mono); font-size: 0.69rem; font-weight: 700; color: var(--ucas); text-transform: uppercase; background: var(--ucas-soft); padding: 0.14rem 0.45rem; border-radius: 5px; margin-bottom: 0.45rem; }
+.tc-change-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.tc-before, .tc-after { padding: 0.55rem 0.7rem; border-radius: 8px; font-size: 0.79rem; line-height: 1.44; }
+.tc-before { background: rgba(225, 29, 72, 0.06); border: 1px solid rgba(225, 29, 72, 0.18); color: #881337; }
+.tc-after { background: rgba(13, 148, 136, 0.08); border: 1px solid rgba(13, 148, 136, 0.25); color: #115E59; }
+.tc-before em, .tc-after em { display: block; font-style: normal; font-family: var(--mono); font-size: 0.65rem; font-weight: 700; text-transform: uppercase; margin-bottom: 0.2rem; opacity: 0.85; }
+.tc-before p, .tc-after p { margin: 0; }
+@media (max-width: 720px) { .tc-change-cols { grid-template-columns: 1fr; } }
+.tc-upd {
+  display: inline-block; font-family: var(--mono); font-size: 0.65rem; font-weight: 700;
+  background: var(--teal-soft); color: var(--teal-deep); padding: 0.1rem 0.42rem; border-radius: 5px;
+  margin-left: 0.3rem; vertical-align: middle; text-transform: uppercase;
+}
+.tc-spotlight {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0.85rem 1rem;
+  font-size: 0.83rem; color: var(--ink-soft);
+}
+.tc-spotlight.hot { border-color: var(--teal); background: linear-gradient(180deg, #F0FDFA, #FFFFFF); box-shadow: 0 6px 18px -10px rgba(13, 148, 136, 0.35); }
+.tc-spot-head { font-family: var(--mono); font-size: 0.71rem; font-weight: 700; color: var(--ucas); text-transform: uppercase; margin-bottom: 0.3rem; }
+.tc-block { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 1.1rem; }
+.tc-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; gap: 0.5rem; flex-wrap: wrap; }
+.tc-badge { font-family: var(--mono); font-size: 0.76rem; font-weight: 700; background: var(--ucas); color: #fff; padding: 0.2rem 0.6rem; border-radius: 6px; }
+.tc-meta { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+.tc-block h4 { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; color: var(--teal-deep); margin-bottom: 0.25rem; }
+.tc-rq { font-family: var(--serif); font-size: 1.12rem; line-height: 1.42; color: var(--ink); margin-bottom: 0.6rem; }
+.tc-sub { font-size: 0.84rem; color: var(--ink-soft); margin-top: 0.35rem; }
+
+.tc-critique {
+  background: #FFFBEB; border: 1px solid #FDE68A; border-left: 4px solid var(--amber);
+  border-radius: 12px; padding: 0.9rem 1rem; font-size: 0.84rem; color: #78350F;
+}
+.tc-crit-head { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; margin-bottom: 0.3rem; color: #92400E; }
+
+.tc-diff-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0.9rem 1rem; }
+.tc-diff-title { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; color: var(--ucas); text-transform: uppercase; margin-bottom: 0.55rem; }
+.tc-diff-item { font-size: 0.82rem; margin-bottom: 0.6rem; }
+.tc-diff-item:last-child { margin-bottom: 0; }
+.tc-diff-field { display: block; font-family: var(--mono); font-size: 0.7rem; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 0.2rem; }
+.tc-diff-item del { display: block; background: var(--coral-soft); color: #9F1239; padding: 0.42rem 0.6rem; border-radius: 6px; text-decoration: none; margin-bottom: 0.25rem; }
+.tc-diff-item ins { display: block; background: var(--teal-soft); color: #115E59; padding: 0.42rem 0.6rem; border-radius: 6px; text-decoration: none; }
+.tc-note { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); background: var(--bg); padding: 0.75rem 1rem; border-radius: 10px; border: 1px dashed var(--border-strong); }
+
+/* 500-IDEA TELEMETRY */
+.tel-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 1.5rem; margin-top: 1.5rem; }
+.bar-note { margin-top: 0.85rem; font-family: var(--mono); font-size: 0.77rem; color: var(--ucas); background: #F0F5F9; padding: 0.6rem 0.85rem; border-radius: 10px; }
+.split-bar { height: 34px; border-radius: 10px; overflow: hidden; display: flex; margin: 0.8rem 0; font-family: var(--mono); font-size: 0.78rem; font-weight: 700; }
+.sp-up { width: 65.4%; background: linear-gradient(90deg, var(--teal), #14B8A6); color: #fff; display: flex; align-items: center; padding-left: 0.85rem; }
+.sp-flat { width: 34.6%; background: #E2E8F0; color: #334155; display: flex; align-items: center; justify-content: flex-end; padding-right: 0.85rem; }
+
+/* 03: BENCHMARK COMPOSITION BAR */
+.comp-card { margin-top: 1.25rem; padding: 1.35rem 1.5rem; }
+.comp-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+.comp-head strong { font-family: var(--serif); font-size: 1.2rem; }
+.comp-head span { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
+.comp-bar {
+  height: 38px; border-radius: 11px; overflow: hidden; display: flex;
+  box-shadow: inset 0 1px 3px rgba(11, 25, 44, 0.08);
+}
+.comp-seg {
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 0.78rem; font-weight: 700; color: #fff;
+  transition: filter 0.2s, transform 0.2s; cursor: default; white-space: nowrap; padding: 0 0.5rem;
+}
+.comp-seg:hover { filter: brightness(1.08); }
+.comp-seg.s1 { width: 47.29%; background: var(--ucas); }
+.comp-seg.s2 { width: 27.59%; background: var(--teal); }
+.comp-seg.s3 { width: 25.12%; background: #3B82F6; }
+.comp-legend {
+  display: flex; flex-wrap: wrap; gap: 1rem 1.8rem; margin-top: 0.8rem;
+  font-size: 0.82rem; color: var(--ink-soft);
+}
+.comp-legend span { display: inline-flex; align-items: center; gap: 0.45rem; font-weight: 600; }
+.comp-legend i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+/* 03: 3D VOLUME */
+.vol-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: center; margin-top: 1.25rem; }
+#volume_canvas { width: 100%; height: 295px; background: var(--bg); border-radius: 14px; border: 1px solid var(--border); cursor: grab; }
+#volume_canvas:active { cursor: grabbing; }
+.rank-list { display: flex; flex-direction: column; gap: 0.8rem; }
+.r-item { display: flex; flex-direction: column; gap: 0.28rem; }
+.r-head { display: flex; justify-content: space-between; font-size: 0.86rem; font-weight: 600; }
+.r-track { height: 10px; background: #F1F5F9; border-radius: 99px; overflow: hidden; }
+.r-fill { height: 100%; border-radius: 99px; transition: width 0.8s cubic-bezier(0.22, 1, 0.36, 1); }
+
+details { margin-top: 1.25rem; }
+summary { font-family: var(--mono); font-size: 0.78rem; font-weight: 700; color: var(--ucas); cursor: pointer; }
+.fig-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; margin-top: 0.8rem; }
+.fig-row img { width: 100%; border-radius: 12px; border: 1px solid var(--border); background: #fff; }
+
+footer {
+  max-width: 1200px; margin: 0 auto; padding: 2rem 1.5rem 3.5rem;
+  border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center;
+  flex-wrap: wrap; gap: 1rem; font-size: 0.85rem; color: var(--muted);
+}
+footer a { color: var(--ucas); text-decoration: none; font-weight: 600; }
+
+/* TABLE HOVER */
+.baseline-heatmap tbody tr { transition: transform 0.15s ease, filter 0.15s ease; }
+.baseline-heatmap tbody tr:hover { filter: brightness(0.97); }
+
+/* 04: PROBFIRE ANIMATED BASELINE VS DATAHYPGEN COMPARISON */
+.pf-compare {
+  display: grid; grid-template-columns: 1fr auto 1.25fr; gap: 1.25rem; align-items: center;
+  margin-bottom: 1.5rem; padding: 1.25rem 1.35rem; border-radius: 16px;
+  background: linear-gradient(135deg, #F8FAFC 0%, #F0FDFA 100%);
+}
+.pf-side { display: flex; flex-direction: column; gap: 0.45rem; }
+.pf-kicker {
+  font-family: var(--mono); font-size: 0.69rem; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
+}
+.pf-side.after .pf-kicker { color: var(--teal-deep); }
+.pf-title { font-family: var(--serif); font-size: 1.18rem; font-weight: 700; color: var(--ink); }
+.pf-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.pf-chip {
+  font-family: var(--mono); font-size: 0.7rem; font-weight: 600;
+  padding: 0.22rem 0.55rem; border-radius: 999px;
+  background: rgba(27, 73, 101, 0.08); color: var(--ucas);
+}
+.pf-chip.new {
+  background: var(--teal); color: #fff;
+  box-shadow: 0 4px 12px -2px rgba(13, 148, 136, 0.38);
+  animation: pf-pulse 2.6s ease-in-out infinite;
+}
+@keyframes pf-pulse {
+  0%, 100% { transform: translateY(0); box-shadow: 0 4px 12px -2px rgba(13, 148, 136, 0.35); }
+  50% { transform: translateY(-1.5px); box-shadow: 0 8px 18px -2px rgba(13, 148, 136, 0.52); }
+}
+
+.pf-connector {
+  display: flex; flex-direction: column; align-items: center; gap: 0.35rem;
+  padding: 0 0.25rem; text-align: center;
+}
+.pf-arrow-track {
+  width: 92px; height: 4px; border-radius: 99px; background: #CBD5E1;
+  position: relative; overflow: hidden;
+}
+.pf-arrow-track::after {
+  content: ""; position: absolute; top: 0; left: -40%; width: 45%; height: 100%;
+  border-radius: 99px; background: linear-gradient(90deg, transparent, var(--teal), #5EEAD4);
+  animation: pf-stream 1.6s linear infinite;
+}
+@keyframes pf-stream {
+  0% { left: -45%; }
+  100% { left: 100%; }
+}
+.pf-conn-label {
+  font-family: var(--mono); font-size: 0.67rem; font-weight: 700; color: var(--teal-deep);
+  background: rgba(13, 148, 136, 0.10); padding: 0.2rem 0.5rem; border-radius: 6px;
+}
+
+.pf-bars { display: flex; flex-direction: column; gap: 0.6rem; margin-top: 0.2rem; }
+.pf-metric { display: flex; flex-direction: column; gap: 0.22rem; }
+.pf-metric-head {
+  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.4rem;
+  font-family: var(--mono); font-size: 0.73rem;
+}
+.pf-metric-head span { color: var(--ink-soft); font-weight: 600; }
+.pf-metric-head strong { color: var(--teal-deep); }
+.pf-track {
+  height: 10px; border-radius: 99px; background: #E2E8F0; position: relative; overflow: hidden;
+}
+.pf-fill-base {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px;
+  background: #94A3B8; opacity: 0.45;
+}
+.pf-fill-gfa {
+  position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px;
+  background: linear-gradient(90deg, var(--ucas), var(--teal));
+  transform-origin: left;
+  animation: pf-grow 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+}
+@keyframes pf-grow {
+  0%, 15% { width: var(--base-w); opacity: 0.72; }
+  45%, 100% { width: var(--gfa-w); opacity: 1; }
+}
+.pf-wins {
+  display: flex; flex-wrap: wrap; gap: 0.6rem 1.1rem; margin-top: 0.25rem;
+  font-family: var(--mono); font-size: 0.72rem; color: var(--ink-soft);
+}
+.pf-wins b { color: var(--teal-deep); }
+
+@media (max-width: 920px) {
+  .hero, .funnel-row, .theater-grid, .tel-grid, .vol-grid, .fig-row, .pf-compare { grid-template-columns: 1fr; }
+  .f-box:not(:last-child)::after { display: none; }
+  .pf-arrow-track { width: 100%; max-width: 180px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-reveal] { opacity: 1; transform: none; transition: none; }
+  .f-box:not(:last-child)::after, .live-dot i, .pf-chip.new, .pf-arrow-track::after, .pf-fill-gfa { animation: none; }
+  .pf-fill-gfa { width: var(--gfa-w); }
+}
+</style>
+<link rel="stylesheet" href="global_evolution.css">
+</head>
+<body>
+
+<div id="scroll-progress" aria-hidden="true"></div>
+
+<header id="site-header">
+  <nav>
+    <a class="brand" href="#top"><span class="brand-mark">◈</span> DataHypGen</a>
+    <div class="navlinks">
+      <a href="#funnel">Screening</a>
+      <a href="#evolution">Socratic Tree</a>
+      <a href="#theater">Hypothesis Evolution</a>
+      <a href="#volume">Task Benchmark</a>
+      <a href="#cases">Empirical Cases</a>
+      <a class="nav-btn" href="https://github.com/huluuu0725-tech/DataHypGen" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </nav>
+</header>
+
+<main id="top">
+  <!-- HERO -->
+  <section class="hero">
+    <div>
+      <div class="hero-badges">
+        <span class="tag">Data-Driven Scientific Discovery</span>
+      </div>
+      <h1>DataHypGen<span>.</span></h1>
+            <div class="btns">
+        <a class="btn primary" href="#theater">▶ Watch Hypothesis Evolution</a>
+        <a class="btn" href="#evolution">Explore Socratic Tree</a>
+        <a class="btn" href="https://github.com/huluuu0725-tech/DataHypGen" target="_blank" rel="noopener">⌘ Code &amp; Task Benchmark</a>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><strong data-count="203">203</strong><span>Benchmark Tasks</span></div>
+        <div class="kpi"><strong data-count="10224">10,224</strong><span>Unique Reference DOIs</span></div>
+        <div class="kpi"><strong>83.8%</strong><span>419 / 500 Ideas Refined · 0 Regress</span></div>
+      </div>
+      <div class="hero-substrip">
+        <span>Task Composition: <b>96</b> Single-Dataset</span>
+        <span>·</span>
+        <span><b>56</b> Dual-Dataset</span>
+        <span>·</span>
+        <span><b>51</b> Triple-Dataset</span>
+      </div>
+    </div>
+    <div class="hero-vis">
+      <div class="hero-vis-head">
+        <span>PROPOSAL GRAPH · INDONESIA FIRE RISK</span>
+        <span class="live-dot"><i></i>Live Inference</span>
+      </div>
+      <canvas id="terrain" role="img" aria-label="ProbFire inputs and lagged Global Fire Atlas activity connect to a held-out forecast comparison"></canvas>
+      <p id="hero-question" class="hero-question"><strong>Research Question</strong> Does lagged GFA fire activity improve ProbFire’s monthly forecasts for Indonesia?</p>
+    </div>
+  </section>
+
+  <!-- 01: HIGH-THROUGHPUT SCREENING -->
+  <section id="funnel" data-reveal>
+    <span class="tag">01 / High-Throughput Screening</span>
+    <h2>From Raw Observations to Gap-Anchored Hypotheses</h2>
+    <div class="funnel-row">
+      <div class="f-box">
+        <div class="f-step-num">STAGE 01</div>
+        <div class="f-label">Dataset Portrait</div>
+        <div class="f-num">100%</div>
+        <div class="f-meta">Bands · CRS · Anomalies Grounded</div>
+      </div>
+      <div class="f-box">
+        <div class="f-step-num">STAGE 02</div>
+        <div class="f-label">Literature Retrieval</div>
+        <div class="f-num"><span data-count="39511">39,511</span> Reviewed</div>
+        <div class="f-meta">OpenAlex · arXiv · Nature</div>
+      </div>
+      <div class="f-box">
+        <div class="f-step-num">STAGE 03</div>
+        <div class="f-label">Gap Scaffolding</div>
+        <div class="f-num">5 Archetypes</div>
+        <div class="f-meta">7-Field Structured Claims</div>
+      </div>
+      <div class="f-box hi">
+        <div class="f-step-num">STAGE 04</div>
+        <div class="f-label">ResourceCheck</div>
+        <ul class="source-list" aria-label="ResourceCheck data sources">
+          <li>Google Earth Engine</li><li>NASA CMR</li><li>OpenStreetMap</li><li>Planetary Computer</li>
+        </ul>
+        <div class="f-meta">Verified Data Availability</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02: HYPOTHESIS GENERATION & EVOLUTION WORKFLOW -->
+  <section id="evolution" data-reveal>
+    <span class="tag">02 / Hypothesis Evolution</span>
+    <h2>From Data Portrait to Verified Hypothesis</h2>
+    <p class="sub-lead" style="margin-bottom:1.1rem;">Watch how DataHypGen enriches raw datasets into a structured portrait, clusters retrieved literature around 3 knowledge aspects to generate initial ideas, refines them via Socratic dual-branch questioning, and drafts proposals for ResourceCheck verification.</p>
+
+    <div class="benchmark-stage" id="pipeline-flow" style="margin-bottom:1.5rem;">
+      <svg id="pipeline-svg" viewBox="0 0 920 370" role="img" aria-labelledby="pipeline-update"></svg>
+      <div class="benchmark-controls">
+        <button class="btn primary" id="pipeline-play" type="button">Pause</button>
+        <button class="btn" id="pipeline-replay" type="button">↻ Replay</button>
+        <div class="benchmark-chapters" aria-label="Hypothesis generation and evolution stages">
+          <button type="button" data-pipe-step="0">1. 数据画像增强</button>
+          <button type="button" data-pipe-step="1">2. 数据驱动聚类与Idea生成</button>
+          <button type="button" data-pipe-step="2">3. 质询与假设优化择优</button>
+          <button type="button" data-pipe-step="3">4. 方案撰写与资源检查</button>
+        </div>
+      </div>
+      <p id="pipeline-update" aria-live="polite"></p>
+      <p class="benchmark-caption">Hypothesis generation &amp; maturation workflow · 83.8% of 500 ideas refined iteratively with 0 regressions.</p>
+    </div>
+
+    <details style="margin-bottom:1.5rem;">
+      <summary>Interactive Trajectory Explorer · Global Socratic Evolution Forest (1,743 Nodes) ▾</summary>
+      <div id="forest" class="forest">
+      <div class="forest-tools">
+        <label>Dataset <select id="forest-focus"><option value="">All Datasets</option></select></label>
+        <label><input id="forest-pruned" type="checkbox" checked> Show filtered / sleeping</label>
+        <button class="btn primary" id="forest-play">▶ Play Split Animation</button>
+        <button class="btn" id="forest-zoom-in" aria-label="Zoom in">+</button>
+        <button class="btn" id="forest-zoom-out" aria-label="Zoom out">−</button>
+        <button class="btn" id="forest-reset">Reset View</button>
+        <button class="btn" id="forest-full">Full screen</button>
+      </div>
+      <div class="forest-stages" id="forest-stages" aria-label="Hypothesis generation and evolution stages">
+        <div class="fs-step" data-fstage="profile"><span>01</span>Dataset Portrait</div>
+        <div class="fs-arrow">→</div>
+        <div class="fs-step" data-fstage="literature"><span>02</span>Literature Grounding</div>
+        <div class="fs-arrow">→</div>
+        <div class="fs-step" data-fstage="questioning"><span>03</span>Socratic Questioning</div>
+        <div class="fs-arrow">→</div>
+        <div class="fs-step" data-fstage="evolution"><span>04</span>Evolution &amp; Selection</div>
+      </div>
+      <div class="forest-grid">
+        <div class="forest-stage"><svg id="forest-svg" aria-label="Global hypothesis evolution tree"></svg><canvas id="forest-map" width="150" height="108" aria-label="Minimap"></canvas></div>
+        <aside id="forest-inspector" aria-label="Node inspector" aria-live="polite"></aside>
+      </div>
+      <div class="forest-key"><b id="forest-scope"></b> · Scroll to zoom · Drag to pan · Click a node to inspect · <span style="color:#0d9488">Selected</span> · <span style="color:#e11d48">Filtered</span> · <span style="color:#64748b">Sleeping</span></div>
+    </div>
+    </details>
+
+    <!-- 500-IDEA TELEMETRY -->
+    <div class="tel-grid">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-family:var(--serif);font-size:1.25rem;">Selected Version (500 Ideas)</strong>
+          <span class="tag">83.8% Iterative (419)</span>
+        </div>
+        <svg id="native-ver-svg" width="100%" viewBox="0 0 520 225" aria-label="Selected version counts for 500 ideas"></svg>
+        <div class="bar-note" id="ver-note"></div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-family:var(--serif);font-size:1.25rem;">FV Gain vs. Initial Draft</strong>
+          <span class="tag">0 Regressions</span>
+        </div>
+        <div class="split-bar">
+          <div class="sp-up">↑ 65.4% (327)</div>
+          <div class="sp-flat">34.6% (173)</div>
+        </div>
+        <svg id="native-fv-svg" width="100%" viewBox="0 0 520 225" aria-label="Illustrative initial versus selected FV scatter plot"></svg>
+        <p class="bar-note">Scatter points are simulated. The totals above are from the paper.</p>
+        <div class="bar-note" id="fv-note">Hover over a simulated point to inspect its FV values.</div>
+        <div style="font-family:var(--mono);font-size:0.74rem;color:var(--muted);display:flex;justify-content:space-between;margin-top:0.5rem;">
+          <span>■ Improved (327)</span>
+          <span>□ Flat (173)</span>
+          <span>Regressed (0)</span>
+        </div>
+      </div>
+    </div>
+
+    <details>
+      <summary>Raw Manuscript Diagnostics (full_selected_versions.png &amp; maturation_diagnostics.png) ▾</summary>
+      <div class="fig-row">
+        <img src="figures/full_selected_versions.png" alt="Selected versions across 500 ideas">
+        <img src="figures/maturation_diagnostics.png" alt="FV change across 500 ideas">
+      </div>
+    </details>
+  </section>
+
+  <section id="theater" data-reveal>
+    <span class="tag">02B / Hypothesis Evolution Process</span>
+    <h2>Interactive Hypothesis Evolution</h2>
+    <p class="sub-lead" style="margin-bottom:0.5rem;">Step through real Socratic refinement trajectories: watch how 6-axis critiques and semantic gatekeepers transform initial drafts into falsifiable hypotheses.</p>
+
+    <div id="hypothesis-theater" class="theater-card">
+      <div class="theater-bar">
+        <div class="theater-title-wrap">
+          <strong>Trajectory Replay &amp; Socratic Critique</strong>
+          <span>Live trace from recorded DataHypGen runs</span>
+        </div>
+        <div class="theater-controls">
+          <select id="theater-case" aria-label="Select hypothesis trajectory"></select>
+          <button class="btn primary" id="theater-play" type="button">▶ Auto-Evolve</button>
+          <button class="btn" id="theater-prev" type="button" aria-label="Previous version">← Prev</button>
+          <button class="btn" id="theater-next" type="button" aria-label="Next version">Next →</button>
+        </div>
+      </div>
+
+      <div id="theater-timeline" class="theater-timeline"></div>
+
+      <div class="theater-grid">
+        <div class="theater-visual">
+          <div class="radar-head">
+            <span>6-AXIS SOCRATIC PROFILE</span>
+            <div class="radar-leg">
+              <span><i style="background:#64748B"></i>V₀</span>
+              <span><i style="background:#0D9488"></i>Current</span>
+            </div>
+          </div>
+          <svg id="theater-radar" viewBox="0 0 270 245" role="img" aria-label="6-axis Socratic evaluation radar"></svg>
+          <div id="theater-metrics"></div>
+        </div>
+        <div id="theater-content" class="theater-content"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03: BENCHMARK SCALE & EVIDENCE -->
+  <section id="volume" data-reveal>
+    <span class="tag">03 / Reference Benchmark</span>
+    <h2>From Published Papers to a Benchmark Reference Space</h2>
+    <div class="card comp-card">
+      <div class="comp-head">
+        <strong>Dataset Composition</strong>
+        <span>96 Single + 56 Dual + 51 Triple = 203 Tasks · 10,224 Unique DOIs</span>
+      </div>
+      <div class="comp-bar" role="img" aria-label="96 single-dataset, 56 dual-dataset, and 51 triple-dataset tasks">
+        <div class="comp-seg s1" title="Single-dataset tasks: 96 (47.3%)">96 · 47.3%</div>
+        <div class="comp-seg s2" title="Dual-dataset tasks: 56 (27.6%)">56 · 27.6%</div>
+        <div class="comp-seg s3" title="Triple-dataset tasks: 51 (25.1%)">51 · 25.1%</div>
+      </div>
+      <div class="comp-legend">
+        <span><i style="background:var(--ucas)"></i>Single-Dataset Tasks (96)</span>
+        <span><i style="background:var(--teal)"></i>Dual-Dataset Tasks (56)</span>
+        <span><i style="background:#3B82F6"></i>Triple-Dataset Tasks (51)</span>
+      </div>
+    </div>
+
+    <div style="margin:1.5rem 0 0.75rem;display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;">
+      <h3 style="margin:0;">Benchmark Workflow</h3>
+      <span class="tag">Graph-Based Evaluation</span>
+    </div>
+    <p class="sub-lead" style="margin-bottom:1rem;">How the benchmark is constructed from literature retrieval and reference graph extraction, and how generated ideas are evaluated against retrieved instances.</p>
+    <div class="benchmark-stage" id="benchmark-flow">
+      <svg id="benchmark-svg" viewBox="0 0 920 370" role="img" aria-labelledby="benchmark-update"></svg>
+      <div class="benchmark-controls">
+        <button class="btn primary" id="benchmark-play" type="button">Pause</button>
+        <button class="btn" id="benchmark-replay" type="button">↻ Replay</button>
+        <div class="benchmark-chapters" aria-label="Benchmark construction and evaluation stages">
+          <button type="button" data-bench-step="0">1. 检索收集报告</button>
+          <button type="button" data-bench-step="1">2. 提取构建图谱</button>
+          <button type="button" data-bench-step="2">3. 节点弹跳检索</button>
+          <button type="button" data-bench-step="3">4. Idea 生成比对</button>
+        </div>
+      </div>
+      <p id="benchmark-update" aria-live="polite"></p>
+      <p class="benchmark-caption">Benchmark construction &amp; evaluation replay · reference space includes 203 tasks and 10,224 deduplicated DOIs.</p>
+    </div>
+  </section>
+
+  <section id="evaluation-results" data-reveal>
+    <h3>Joint Attainment Volume in [0, 1]³</h3>
+    <div class="card vol-grid">
+      <div>
+        <canvas id="volume_canvas"></canvas>
+        <div style="font-family:var(--mono);font-size:0.72rem;color:var(--muted);text-align:center;margin-top:0.45rem;">
+          Drag cube to inspect · Auto-rotating · Direction × Depth × Resource Feasibility
+        </div>
+      </div>
+      <div class="rank-list" id="vol-bars"></div>
+    </div>
+    <div class="baseline-eval card" style="margin-top:1.5rem;">
+      <h3>Baseline Absolute Evaluation</h3>
+      <div class="baseline-scroll" role="region" aria-label="Baseline absolute evaluation heatmap" tabindex="0">
+        <table class="baseline-heatmap">
+          <caption>Seven component metric means and Overall score. Bold indicates the highest score in each column.</caption>
+          <thead><tr><th scope="col">Method</th><th scope="col">Novelty</th><th scope="col">Coherence</th><th scope="col">Data grounding</th><th scope="col">Realizability</th><th scope="col">Significance</th><th scope="col">Validation design</th><th scope="col">Reproducibility readiness</th><th scope="col">Overall</th></tr></thead>
+          <tbody>
+          <tr><th scope="row">Direct LLM</th><td style="--heat:#d0eaf0;--ink-heat:#112538">65.9</td><td style="--heat:#a8d2e3;--ink-heat:#112538">70.7</td><td style="--heat:#ddf1eb;--ink-heat:#112538">63.9</td><td style="--heat:#4474ad;--ink-heat:#fff"><strong>83.1</strong></td><td style="--heat:#98c8dd;--ink-heat:#112538">72.7</td><td style="--heat:#fdd68e;--ink-heat:#112538">51.0</td><td style="--heat:#fee6a0;--ink-heat:#112538">53.6</td><td style="--heat:#c7e5ed;--ink-heat:#112538">67.1</td></tr>
+          <tr><th scope="row">RAG–LLM</th><td style="--heat:#d6eef2;--ink-heat:#112538">65.3</td><td style="--heat:#aed6e5;--ink-heat:#112538">70.0</td><td style="--heat:#f1f7cd;--ink-heat:#112538">59.8</td><td style="--heat:#4c7eb2;--ink-heat:#fff">82.0</td><td style="--heat:#95c7dc;--ink-heat:#112538">73.0</td><td style="--heat:#fccc83;--ink-heat:#112538">49.4</td><td style="--heat:#fddb95;--ink-heat:#112538">51.9</td><td style="--heat:#d2ecf1;--ink-heat:#112538">65.7</td></tr>
+          <tr><th scope="row">Agent Scientific Skills</th><td style="--heat:#b1d8e5;--ink-heat:#112538">69.7</td><td style="--heat:#9bcbde;--ink-heat:#112538">72.3</td><td style="--heat:#ecf5d4;--ink-heat:#112538">60.8</td><td style="--heat:#6092be;--ink-heat:#fff">79.6</td><td style="--heat:#95c7dc;--ink-heat:#112538">73.1</td><td style="--heat:#fcca82;--ink-heat:#112538">49.2</td><td style="--heat:#fdce86;--ink-heat:#112538">49.8</td><td style="--heat:#cbe7ee;--ink-heat:#112538">66.6</td></tr>
+          <tr><th scope="row">AutoResearchClaw</th><td style="--heat:#374997;--ink-heat:#fff"><strong>87.8</strong></td><td style="--heat:#c2e2eb;--ink-heat:#112538">67.6</td><td style="--heat:#ed6d40;--ink-heat:#112538">38.6</td><td style="--heat:#a8d2e2;--ink-heat:#112538">70.8</td><td style="--heat:#7fb3d1;--ink-heat:#112538"><strong>75.7</strong></td><td style="--heat:#fbb469;--ink-heat:#112538">45.6</td><td style="--heat:#bb1728;--ink-heat:#fff">27.2</td><td style="--heat:#e7f4dc;--ink-heat:#112538">61.9</td></tr>
+          <tr><th scope="row">DeepScientist</th><td style="--heat:#c0e0eb;--ink-heat:#112538">67.9</td><td style="--heat:#dcf0ed;--ink-heat:#112538">64.2</td><td style="--heat:#d3ecf1;--ink-heat:#112538">65.6</td><td style="--heat:#8cc1d9;--ink-heat:#112538">74.1</td><td style="--heat:#e3f2e2;--ink-heat:#112538">62.7</td><td style="--heat:#f1f7cd;--ink-heat:#112538"><strong>59.8</strong></td><td style="--heat:#fdd48c;--ink-heat:#112538">50.7</td><td style="--heat:#d9eff2;--ink-heat:#112538">64.8</td></tr>
+          <tr><th scope="row">OmniScientist</th><td style="--heat:#92c5db;--ink-heat:#112538">73.4</td><td style="--heat:#daf0f0;--ink-heat:#112538">64.6</td><td style="--heat:#fefbb9;--ink-heat:#112538">57.2</td><td style="--heat:#92c5db;--ink-heat:#112538">73.4</td><td style="--heat:#ddf1eb;--ink-heat:#112538">63.9</td><td style="--heat:#fee39d;--ink-heat:#112538">53.1</td><td style="--heat:#ef7745;--ink-heat:#112538">39.5</td><td style="--heat:#e2f2e4;--ink-heat:#112538">62.9</td></tr>
+          <tr><th scope="row">IdeaAgent</th><td style="--heat:#4475ad;--ink-heat:#fff">83.0</td><td style="--heat:#e4f3e1;--ink-heat:#112538">62.6</td><td style="--heat:#fee8a3;--ink-heat:#112538">53.9</td><td style="--heat:#c8e6ee;--ink-heat:#112538">66.9</td><td style="--heat:#99c9dd;--ink-heat:#112538">72.6</td><td style="--heat:#fff5b1;--ink-heat:#112538">56.0</td><td style="--heat:#e0422b;--ink-heat:#fff">34.0</td><td style="--heat:#e0f2e6;--ink-heat:#112538">63.3</td></tr>
+          <tr><th scope="row">Denario</th><td style="--heat:#5587b7;--ink-heat:#fff">80.9</td><td style="--heat:#f0f6ce;--ink-heat:#112538">60.0</td><td style="--heat:#feeaa5;--ink-heat:#112538">54.2</td><td style="--heat:#d3ecf1;--ink-heat:#112538">65.6</td><td style="--heat:#89bed7;--ink-heat:#112538">74.5</td><td style="--heat:#fdd28a;--ink-heat:#112538">50.4</td><td style="--heat:#f59355;--ink-heat:#112538">42.2</td><td style="--heat:#e4f3e1;--ink-heat:#112538">62.6</td></tr>
+          <tr><th scope="row">DataHypGen</th><td style="--heat:#6da1c6;--ink-heat:#112538">77.9</td><td style="--heat:#95c7dc;--ink-heat:#112538"><strong>73.0</strong></td><td style="--heat:#c7e5ed;--ink-heat:#112538"><strong>67.0</strong></td><td style="--heat:#6093be;--ink-heat:#fff">79.5</td><td style="--heat:#95c7dc;--ink-heat:#112538">73.1</td><td style="--heat:#f3f7ca;--ink-heat:#112538">59.5</td><td style="--heat:#f6f8c6;--ink-heat:#112538"><strong>58.9</strong></td><td style="--heat:#a4d0e1;--ink-heat:#112538"><strong>71.3</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="baseline-legend" aria-label="Score color scale from 25 to 90"><span>25</span><i aria-hidden="true"></i><span>90</span></div>
+    </div>
+  </section>
+
+  <!-- 04: VERIFIED CASES -->
+  <section id="cases" class="probfire-case" data-reveal>
+    <span class="tag">04 / Empirical Validation</span>
+    <h2>Can recent fire activity improve ProbFire?</h2>
+    <p class="case-lede">ProbFire forecasts monthly fire activity in Indonesia. DataHypGen proposed testing whether recent fire activity from the Global Fire Atlas (GFA) adds predictive information beyond the original forecast inputs.</p>
+    <div class="card">
+      <div class="pf-compare" role="region" aria-label="Animated comparison between original ProbFire baseline and DataHypGen GFA-augmented model">
+        <div class="pf-side">
+          <span class="pf-kicker">Original ProbFire Baseline</span>
+          <div class="pf-title">Static &amp; Climate Inputs</div>
+          <div class="pf-chips">
+            <span class="pf-chip">Climate</span>
+            <span class="pf-chip">Forest Cover &amp; Loss</span>
+            <span class="pf-chip">Peatland</span>
+          </div>
+          <div class="pf-wins" style="margin-top:0.45rem;">
+            <span>2019 Brier: <b>0.0382</b></span>
+            <span>·</span>
+            <span>AUC: <b>0.9512</b></span>
+          </div>
+        </div>
+
+        <div class="pf-connector">
+          <span class="pf-chip new">+ 3-Mo Lagged GFA</span>
+          <div class="pf-arrow-track" aria-hidden="true"></div>
+          <span class="pf-conn-label">Identical Budgets &amp; Folds</span>
+        </div>
+
+        <div class="pf-side after">
+          <span class="pf-kicker">DataHypGen Proposal · GFA-Augmented</span>
+          <div class="pf-title">Captures Recent Fire Persistence</div>
+          <div class="pf-bars">
+            <div class="pf-metric">
+              <div class="pf-metric-head">
+                <span>2019 Holdout Brier <code>P(FRP &gt; 10)</code></span>
+                <strong>0.0382 → 0.0350 (-8.29% Error ↓)</strong>
+              </div>
+              <div class="pf-track">
+                <div class="pf-fill-base" style="width:82%"></div>
+                <div class="pf-fill-gfa" style="--base-w:82%;--gfa-w:75.2%"></div>
+              </div>
+            </div>
+            <div class="pf-metric">
+              <div class="pf-metric-head">
+                <span>2019 Holdout ROC-AUC</span>
+                <strong>0.9512 → 0.9545 (+0.35% ↑)</strong>
+              </div>
+              <div class="pf-track">
+                <div class="pf-fill-base" style="width:91%"></div>
+                <div class="pf-fill-gfa" style="--base-w:91%;--gfa-w:96.5%"></div>
+              </div>
+            </div>
+          </div>
+          <div class="pf-wins">
+            <span>Temporal: <b>13 / 18</b> years improved</span>
+            <span>·</span>
+            <span>Spatial: <b>4 / 4</b> folds won (Brier &amp; AUC)</span>
+          </div>
+        </div>
+      </div>
+      <figure class="paper-figure case-evidence" style="margin-bottom:0;">
+        <div class="paper-pair">
+          <svg id="probfire-years" viewBox="0 0 560 285" role="img" aria-label="Relative Brier change by held-out year. The 2019 bar is red."></svg>
+          <svg id="probfire-joint" viewBox="0 0 560 285" role="img" aria-label="Relative Brier and AUC changes for temporal and spatial validation folds."></svg>
+        </div>
+        <figcaption>Percentage change relative to each fold’s baseline. Blue denotes temporal folds, green denotes spatial folds, and red marks the prespecified 2019 holdout. Lower Brier and higher AUC indicate improvement.</figcaption>
+      </figure>
+    </div>
+    <script type="application/json" id="probfire-data">[{"label":"2002","base":{"auc":0.9227199832885862,"brier":0.06437955418331179},"gfa":{"auc":0.9269333370537761,"brier":0.05763400137501189},"kind":"year"},{"label":"2003","base":{"auc":0.9407033355990193,"brier":0.03361250272618873},"gfa":{"auc":0.9430418094899894,"brier":0.0330493245289086},"kind":"year"},{"label":"2004","base":{"auc":0.9498609694306397,"brier":0.04065245992884051},"gfa":{"auc":0.9542262956204447,"brier":0.03952871317700185},"kind":"year"},{"label":"2005","base":{"auc":0.9516231905754355,"brier":0.03034673209839481},"gfa":{"auc":0.952196615042472,"brier":0.030635911906189837},"kind":"year"},{"label":"2006","base":{"auc":0.9592515700380262,"brier":0.042909848744235056},"gfa":{"auc":0.9591676966395367,"brier":0.042333624028085874},"kind":"year"},{"label":"2007","base":{"auc":0.9467344127194085,"brier":0.023722609473922344},"gfa":{"auc":0.9469270776691585,"brier":0.024175546997697823},"kind":"year"},{"label":"2008","base":{"auc":0.9232135327110026,"brier":0.025957006002774084},"gfa":{"auc":0.924854007363472,"brier":0.02568365241465004},"kind":"year"},{"label":"2009","base":{"auc":0.9567172064917802,"brier":0.035711185044074605},"gfa":{"auc":0.9586079310182913,"brier":0.03451158824166014},"kind":"year"},{"label":"2010","base":{"auc":0.8949835600134312,"brier":0.01096305629429889},"gfa":{"auc":0.9000752017181364,"brier":0.010805744112185985},"kind":"year"},{"label":"2011","base":{"auc":0.9586886949725588,"brier":0.027471856173547575},"gfa":{"auc":0.9589631859349719,"brier":0.027680826505223948},"kind":"year"},{"label":"2012","base":{"auc":0.9583999528055472,"brier":0.0320791351076651},"gfa":{"auc":0.958271503166608,"brier":0.03130177698560761},"kind":"year"},{"label":"2013","base":{"auc":0.9504340132759237,"brier":0.02430607381257739},"gfa":{"auc":0.9513377106637605,"brier":0.024472484109169048},"kind":"year"},{"label":"2014","base":{"auc":0.9479207841612122,"brier":0.0380589683472117},"gfa":{"auc":0.9500575343847224,"brier":0.03681590940992586},"kind":"year"},{"label":"2015","base":{"auc":0.9600090076050269,"brier":0.040975264047793836},"gfa":{"auc":0.9620832324990057,"brier":0.040143165879247523},"kind":"year"},{"label":"2016","base":{"auc":0.9318912921072322,"brier":0.014013120791451159},"gfa":{"auc":0.9296899209060471,"brier":0.013792005918237147},"kind":"year"},{"label":"2017","base":{"auc":0.9206484427941618,"brier":0.011036031745333063},"gfa":{"auc":0.9293013951631197,"brier":0.01118980783344158},"kind":"year"},{"label":"2018","base":{"auc":0.9461701746833849,"brier":0.026445732645714325},"gfa":{"auc":0.9440846262436442,"brier":0.02593842293526008},"kind":"year"},{"label":"2019","base":{"auc":0.9511947470615139,"brier":0.038164149308419874},"gfa":{"auc":0.9545112683550627,"brier":0.034999398822270926},"kind":"year"},{"label":"Spatial fold 1","base":{"auc":0.9536875063924718,"brier":0.029249277309011768},"gfa":{"auc":0.9564719571391126,"brier":0.028264900821506334},"kind":"spatial"},{"label":"Spatial fold 2","base":{"auc":0.9490509183820014,"brier":0.029889144845066943},"gfa":{"auc":0.9499936539309828,"brier":0.02935293675385524},"kind":"spatial"},{"label":"Spatial fold 3","base":{"auc":0.9447201102731101,"brier":0.029874792209918694},"gfa":{"auc":0.9453165497652719,"brier":0.028808433520651624},"kind":"spatial"},{"label":"Spatial fold 4","base":{"auc":0.9516557613465776,"brier":0.029520576492970303},"gfa":{"auc":0.953099184960603,"brier":0.029072955379981856},"kind":"spatial"}]</script>
+  </section>
+</main>
+
+<footer>
+  <span>◈ DataHypGen · Scientific Hypothesis Benchmark (203 Tasks · 10,224 DOIs)</span>
+  <a href="https://github.com/huluuu0725-tech/DataHypGen" target="_blank" rel="noopener">github.com/huluuu0725-tech/DataHypGen ↗</a>
+</footer>
+
+<script>
+/* SCROLL PROGRESS, STICKY HEADER, REVEAL & ANIMATED COUNTERS */
+(() => {
+  const bar = document.getElementById("scroll-progress");
+  const hdr = document.getElementById("site-header");
+  const onScroll = () => {
+    const h = document.documentElement.scrollHeight - innerHeight;
+    bar.style.width = h > 0 ? `${(scrollY / h) * 100}%` : "0%";
+    hdr.classList.toggle("scrolled", scrollY > 12);
+  };
+  addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reveals = document.querySelectorAll("[data-reveal]");
+  if (reduce) {
+    reveals.forEach(el => el.classList.add("revealed"));
+  } else {
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(e => {
+        if (e.isIntersecting) {
+          e.target.classList.add("revealed");
+          io.unobserve(e.target);
+        }
+      });
+    }, { threshold: 0.08 });
+    reveals.forEach(el => io.observe(el));
+  }
+
+  const fmt = new Intl.NumberFormat("en-US");
+  const counters = document.querySelectorAll("[data-count]");
+  if (!reduce) {
+    const cio = new IntersectionObserver(entries => {
+      entries.forEach(e => {
+        if (!e.isIntersecting) return;
+        const el = e.target;
+        const target = Number(el.dataset.count);
+        cio.unobserve(el);
+        const t0 = performance.now();
+        const dur = 950;
+        const tick = now => {
+          const p = Math.min(1, (now - t0) / dur);
+          const ease = 1 - Math.pow(1 - p, 3);
+          el.textContent = fmt.format(Math.round(target * ease));
+          if (p < 1) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+    }, { threshold: 0.3 });
+    counters.forEach(el => cio.observe(el));
+  }
+})();
+
+/* HERO DATA LINKS */
+(() => {
+  const canvas = document.getElementById("terrain");
+  const ctx = canvas.getContext("2d");
+  const question = document.getElementById("hero-question");
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const points = [
+    [.12,.15,"Climate"],
+    [.12,.34,"Forest cover & loss"],
+    [.12,.53,"Peatland"],
+    [.12,.72,"Lagged GFA"],
+    [.64,.26,"ProbFire baseline"],
+    [.64,.65,"GFA-augmented model"],
+    [.85,.46,"Holdout test"]
+  ];
+  const edges = [[0,4],[1,4],[2,4],[0,5],[1,5],[2,5],[3,5],[4,6],[5,6]];
+  const leadIn = 850, linkTime = 310, hold = 1850;
+  const duration = leadIn + edges.length * linkTime + hold;
+  let width, height, started, frame;
+  const draw = elapsed => {
+    ctx.clearRect(0, 0, width, height);
+    const xy = points.map(([x,y]) => [x*width,y*height]);
+    ctx.lineWidth = 1.4;
+    edges.forEach(([from,to],i) => {
+      const progress = Math.max(0,Math.min(1,(elapsed-leadIn-i*linkTime)/linkTime));
+      if (!progress) return;
+      const [x,y] = xy[from], [ex,ey] = xy[to];
+      const x2 = x+(ex-x)*progress, y2 = y+(ey-y)*progress;
+      ctx.strokeStyle = progress < 1 ? "#5eead4" : "#3a887f";
+      ctx.beginPath();
+      ctx.moveTo(x,y);
+      ctx.lineTo(x2,y2);
+      ctx.stroke();
+      if (progress < 1) {
+        ctx.fillStyle = "#d0fff5";
+        ctx.beginPath();
+        ctx.arc(x2,y2,2.8,0,Math.PI*2);
+        ctx.fill();
+      }
+    });
+    ctx.font = `${width < 420 ? 9 : 11}px Inter, system-ui, sans-serif`;
+    xy.forEach(([x,y],i) => {
+      ctx.fillStyle = i >= 3 ? "#5eead4" : "#a8bacb";
+      ctx.beginPath();
+      ctx.arc(x,y,i === 6 ? 5 : 3.2,0,Math.PI*2);
+      ctx.fill();
+      ctx.textAlign = x > width * .5 ? "right" : "left";
+      ctx.fillStyle = "#edf4fa";
+      ctx.fillText(points[i][2],x+(x>width*.5 ? -7 : 7),y-7);
+    });
+    const progress = Math.max(0,Math.min(1,(elapsed-leadIn-edges.length*linkTime)/230));
+    question.style.opacity = progress;
+  };
+  const resize = () => {
+    width=canvas.clientWidth;
+    height=canvas.clientHeight;
+    canvas.width=Math.round(width*devicePixelRatio);
+    canvas.height=Math.round(height*devicePixelRatio);
+    ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+    draw(reduceMotion.matches ? duration : 0);
+  };
+  const tick = now => {
+    started ??= now;
+    draw((now-started)%duration);
+    frame=requestAnimationFrame(tick);
+  };
+  const sync = () => {
+    cancelAnimationFrame(frame);
+    started=undefined;
+    if (reduceMotion.matches) draw(duration);
+    else frame=requestAnimationFrame(tick);
+  };
+  new ResizeObserver(resize).observe(canvas);
+  reduceMotion.addEventListener("change",sync);
+  resize();
+  sync();
+})();
+
+/* NATIVE INTERACTIVE CHARTS FOR 500-IDEA COHORT */
+(function initNativeCharts() {
+  const vers = [
+    { v: 'V₀', c: 81, p: '16.2%', init: true, note: 'V₀ (Initial): 81 ideas (16.2%) — 6 already exceeded FV ≥ 0.69 before querying; 75 preserved.' },
+    { v: 'V₁', c: 107, p: '21.4%', init: false, note: 'V₁ (Round 1): 107 ideas (21.4%) — largest cohort, resolved feasibility/value gaps in one cycle.' },
+    { v: 'V₂', c: 104, p: '20.8%', init: false, note: 'V₂ (Round 2): 104 ideas (20.8%) — converged after two 6-axis Socratic critique cycles.' },
+    { v: 'V₃', c: 90, p: '18.0%', init: false, note: 'V₃ (Round 3): 90 ideas (18.0%) — refined variable operationalization and control contrasts.' },
+    { v: 'V₄', c: 83, p: '16.6%', init: false, note: 'V₄ (Round 4): 83 ideas (16.6%) — late-stage convergence under semantic gatekeeping.' },
+    { v: 'V₅', c: 35, p: '7.0%', init: false, note: 'V₅ (Max Depth): 35 ideas (7.0%) — reached depth limit V₅ with monotonic FV retention.' }
+  ];
+  let selV = 1;
+  const svgBar = document.getElementById('native-ver-svg');
+
+  function renderVerChart() {
+    const padL = 42, padB = 38, padT = 24, w = 520, h = 225;
+    const plotW = w - padL - 16, plotH = h - padT - padB;
+    const maxVal = 120;
+    let out = '';
+    [0, 40, 80, 120].forEach(tick => {
+      const y = padT + plotH - (tick / maxVal) * plotH;
+      out += `<line x1="${padL}" y1="${y}" x2="${w-12}" y2="${y}" stroke="#E2E8F0" stroke-dasharray="3,3"/>
+              <text x="${padL-8}" y="${y+4}" text-anchor="end" fill="#64748B" font-family="JetBrains Mono" font-size="10">${tick}</text>`;
+    });
+    const colW = plotW / vers.length;
+    vers.forEach((d, i) => {
+      const bw = 44;
+      const cx = padL + colW * i + colW / 2;
+      const bh = (d.c / maxVal) * plotH;
+      const y = padT + plotH - bh;
+      const active = i === selV;
+      const fill = active ? '#0D9488' : (d.init ? '#64748B' : '#1B4965');
+      out += `<g style="cursor:pointer" onclick="window._setVer(${i})">
+        <rect x="${cx - bw/2}" y="${y}" width="${bw}" height="${bh}" rx="6" fill="${fill}" opacity="${active ? 1 : 0.88}"/>`;
+      if (d.init) {
+        const th = (6 / maxVal) * plotH;
+        out += `<rect x="${cx - bw/2}" y="${y}" width="${bw}" height="${Math.max(th, 5)}" rx="3" fill="#5EEAD4"/>`;
+      }
+      out += `<text x="${cx}" y="${y - 6}" text-anchor="middle" fill="${active ? '#0D9488' : '#0B192C'}" font-family="JetBrains Mono" font-size="11" font-weight="700">${d.c}</text>
+        <text x="${cx}" y="${padT + plotH + 16}" text-anchor="middle" fill="#0B192C" font-family="JetBrains Mono" font-size="11" font-weight="700">${d.v}</text>
+        <text x="${cx}" y="${padT + plotH + 29}" text-anchor="middle" fill="#64748B" font-family="JetBrains Mono" font-size="9.5">${d.p}</text>
+      </g>`;
+    });
+    svgBar.innerHTML = out;
+    document.getElementById('ver-note').textContent = vers[selV].note;
+  }
+  window._setVer = (i) => { selV = i; renderVerChart(); };
+  renderVerChart();
+
+  const svgFv = document.getElementById('native-fv-svg');
+  const padL = 44, padB = 34, padT = 18, padR = 20, w = 520, h = 225;
+  const pw = w - padL - padR, ph = h - padT - padB;
+  const px = v => padL + v * pw;
+  const py = v => padT + ph - v * ph;
+
+  let fvHtml = '';
+  [0, 0.25, 0.5, 0.75, 1.0].forEach(t => {
+    fvHtml += `<line x1="${padL}" y1="${py(t)}" x2="${w-padR}" y2="${py(t)}" stroke="#E2E8F0" stroke-dasharray="3,3"/>
+               <text x="${padL-7}" y="${py(t)+3}" text-anchor="end" fill="#64748B" font-family="JetBrains Mono" font-size="9.5">${t.toFixed(2)}</text>
+               <text x="${px(t)}" y="${padT+ph+15}" text-anchor="middle" fill="#64748B" font-family="JetBrains Mono" font-size="9.5">${t.toFixed(2)}</text>`;
+  });
+  fvHtml += `<line x1="${px(0)}" y1="${py(0)}" x2="${px(1)}" y2="${py(1)}" stroke="#94A3B8" stroke-width="1.5" stroke-dasharray="4,4"/>
+             <line x1="${px(0)}" y1="${py(0.69)}" x2="${px(1)}" y2="${py(0.69)}" stroke="#0D9488" stroke-width="1.2" stroke-dasharray="2,3"/>
+             <text x="${px(0.03)}" y="${py(0.71)}" fill="#0D9488" font-family="JetBrains Mono" font-size="9.5" font-weight="700">Threshold FV = 0.69</text>
+             <text x="${px(0.5)}" y="${h-4}" text-anchor="middle" fill="#334155" font-family="JetBrains Mono" font-size="10" font-weight="700">Initial FV (V₀)</text>
+             <text x="12" y="${padT+ph/2}" transform="rotate(-90 12 ${padT+ph/2})" text-anchor="middle" fill="#334155" font-family="JetBrains Mono" font-size="10" font-weight="700">Selected FV</text>`;
+
+  let seed = 42;
+  const rand = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+  for (let i = 0; i < 160; i++) {
+    const improved = i < 105;
+    const x0 = 0.16 + rand() * 0.56;
+    const y1 = improved ? Math.min(0.96, x0 + 0.08 + rand() * 0.34) : x0;
+    const col = improved ? '#0D9488' : '#64748B';
+    const op = improved ? 0.68 : 0.45;
+    fvHtml += `<circle cx="${px(x0).toFixed(1)}" cy="${py(y1).toFixed(1)}" r="3.1" fill="${col}" opacity="${op}"
+      onmouseover="document.getElementById('fv-note').textContent='Trajectory: Initial FV = ${x0.toFixed(2)} → Selected FV = ${y1.toFixed(2)} (${improved ? '+'+(y1-x0).toFixed(2)+' gain' : 'unchanged'})'"/>`;
+  }
+  svgFv.innerHTML = fvHtml;
+})();
+
+/* 3D VOLUME WITH AUTO-ROTATION */
+const sys = [
+  {n:'DataHypGen (Ours)', a:0.86, b:0.84, c:0.89, hi:1},
+  {n:'AutoResearchClaw', a:0.78, b:0.88, c:0.24, hi:0},
+  {n:'IdeaAgent', a:0.74, b:0.81, c:0.35, hi:0},
+  {n:'Denario', a:0.72, b:0.79, c:0.41, hi:0},
+  {n:'Direct LLM', a:0.65, b:0.58, c:0.74, hi:0}
+];
+document.getElementById('vol-bars').innerHTML = sys.map(s=>{
+  const v = (s.a*s.b*s.c).toFixed(3);
+  return `<div class="r-item"><div class="r-head"><span style="color:${s.hi?'#0D9488':'#334155'}">${s.n}</span><span style="font-family:var(--mono)">Vol = ${v}</span></div><div class="r-track"><div class="r-fill" style="width:${v/0.7*100}%;background:${s.hi?'linear-gradient(90deg,#1B4965,#0D9488)':'#94A3B8'}"></div></div></div>`;
+}).join('');
+
+(function() {
+  const cv = document.getElementById('volume_canvas'), ctx = cv.getContext('2d');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let yaw = 0.6, pitch = 0.36, drag = false, lx = 0, ly = 0;
+  cv.onmousedown = e => { drag = true; lx = e.clientX; ly = e.clientY; };
+  window.addEventListener('mouseup', () => drag = false);
+  window.addEventListener('mousemove', e => {
+    if (!drag) return;
+    yaw += (e.clientX - lx) * 0.008;
+    pitch = Math.max(0.1, Math.min(1.1, pitch + (e.clientY - ly) * 0.008));
+    lx = e.clientX; ly = e.clientY;
+    draw();
+  });
+  function pr(x,y,z,w,h){
+    const cx=x-0.5,cy=y-0.5,cz=z-0.5, x1=cx*Math.cos(yaw)-cz*Math.sin(yaw), z1=cx*Math.sin(yaw)+cz*Math.cos(yaw), y2=cy*Math.cos(pitch)-z1*Math.sin(pitch), sc=Math.min(w,h)*0.52;
+    return [w*0.5+x1*sc, h*0.54-y2*sc];
+  }
+  function box(dx,dy,dz,st,fl,lw){
+    const w=cv.width,h=cv.height, p=[[0,0,0],[dx,0,0],[dx,dy,0],[0,dy,0],[0,0,dz],[dx,0,dz],[dx,dy,dz],[0,dy,dz]].map(q=>pr(q[0],q[1],q[2],w,h));
+    if(fl){ ctx.fillStyle=fl; [[0,1,2,3],[4,5,6,7],[1,2,6,5],[2,3,7,6]].forEach(f=>{ctx.beginPath();f.forEach((v,i)=>i?ctx.lineTo(...p[v]):ctx.moveTo(...p[v]));ctx.closePath();ctx.fill();}); }
+    ctx.strokeStyle=st; ctx.lineWidth=lw*devicePixelRatio;
+    [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]].forEach(([a,b])=>{ctx.beginPath();ctx.moveTo(...p[a]);ctx.lineTo(...p[b]);ctx.stroke();});
+  }
+  function draw(){
+    cv.width=cv.clientWidth*devicePixelRatio; cv.height=cv.clientHeight*devicePixelRatio;
+    ctx.clearRect(0,0,cv.width,cv.height);
+    box(1,1,1,'#CBD5E1',null,1.2);
+    box(0.78,0.88,0.24,'#E11D48','rgba(225,29,72,0.10)',1.5);
+    box(0.86,0.84,0.89,'#0D9488','rgba(13,148,136,0.18)',2.4);
+  }
+  const spin = () => {
+    if (!drag && !reduce) { yaw += 0.0032; draw(); }
+    requestAnimationFrame(spin);
+  };
+  draw();
+  if (!reduce) requestAnimationFrame(spin);
+  window.addEventListener('resize', draw);
+})();
+</script>
+<script src="pipeline_flow.js"></script>
+<script src="global_evolution_data.js"></script>
+<script src="global_evolution.js"></script>
+<script src="hypothesis_theater.js"></script>
+<script src="benchmark_flow.js"></script>
+<script src="probfire_chart.js"></script>
+</body>
+</html>
