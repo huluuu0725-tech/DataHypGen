@@ -1,4 +1,4 @@
-# DataHypGen
+# DataHypGen <small> · <a href="https://huluuu0725-tech.github.io/DataHypGen/">Web demo</a></small>
 
 DataHypGen is a multi-agent system for generating research hypotheses from geospatial data. Starting with one or more datasets, it uses dataset profiles, published evidence, and several lines of questioning to refine hypotheses, check the resources they require, and produce structured research plans.
 
@@ -12,10 +12,6 @@ DataHypGen is a multi-agent system for generating research hypotheses from geosp
 2. **Refine ideas through questioning.** Across several lines of inquiry, agents question, defend, and judge each idea’s scientific basis and research value. They examine the proposed mechanism, whether the analytical steps are consistent with it, the evidence for each claim, novelty, and the potential for discovery. The system retains the evidence and judgments from each round.
 3. **Check resources and design the study.** The system matches research requirements to specific data products, verifies access and availability, and refines the data configuration, analysis steps, validation methods, and conditions that would falsify the hypothesis. Users carry out the experiments described in the resulting plan.
 4. **Evaluate proposals independently.** The benchmark uses reference sets and a knowledge graph to report separate scores for Alignment, Depth, and resource feasibility (ResourceCheck).
-
-## Web demo · [Open the live demo](https://huluuu0725-tech.github.io/DataHypGen/)
-
-![DataHypGen interactive web page](docs/web_preview.png)
 
 ## Project structure
 
