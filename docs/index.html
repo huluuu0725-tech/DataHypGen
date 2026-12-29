@@ -1,0 +1,980 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>From isolated datasets to worthwhile research questions.</title>
+<meta name="description" content="No preset topic or task. DataHypGen turns fragmented Earth-observation datasets, retrieved literature and Socratic critique into cross-dataset connections and falsifiable proposals, then checks data access before a proposal leaves the loop.">
+<meta name="theme-color" content="#08110d">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="stylesheet" href="assets/fonts/fonts.css">
+<style>
+:root {
+  --bg: #F7F9FC;
+  --bg-warm: #FCFDFE;
+  --surface: #FFFFFF;
+  --ink: #0B192C;
+  --ink-soft: #334155;
+  --muted: #64748B;
+  --border: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --ucas: #1B4965;
+  --ucas-soft: rgba(27, 73, 101, 0.08);
+  --teal: #0D9488;
+  --teal-deep: #0F766E;
+  --teal-soft: rgba(13, 148, 136, 0.11);
+  --coral: #E11D48;
+  --coral-soft: rgba(225, 29, 72, 0.09);
+  --amber: #D97706;
+  --serif: 'Newsreader', Georgia, serif;
+  --sans: 'Inter', -apple-system, sans-serif;
+  --mono: 'JetBrains Mono', monospace;
+  --shadow-sm: 0 4px 16px -6px rgba(11, 25, 44, 0.06);
+  --shadow-md: 0 16px 40px -16px rgba(11, 25, 44, 0.10);
+  --shadow-lg: 0 24px 56px -20px rgba(27, 73, 101, 0.14);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html { scroll-behavior: smooth; }
+body {
+  background:
+    radial-gradient(1200px 600px at 85% -10%, rgba(13, 148, 136, 0.07), transparent 60%),
+    radial-gradient(900px 500px at 8% 12%, rgba(27, 73, 101, 0.06), transparent 60%),
+    var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+/* READING PROGRESS */
+#scroll-progress {
+  position: fixed; top: 0; left: 0; height: 3px; width: 0%; z-index: 100;
+  background: linear-gradient(90deg, var(--teal), var(--ucas));
+  transition: width 0.08s linear;
+}
+
+/* HEADER */
+header {
+  position: sticky; top: 0; z-index: 50;
+  background: rgba(247, 249, 252, 0.86);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.85);
+  transition: box-shadow 0.25s ease;
+}
+header.scrolled { box-shadow: 0 8px 28px -12px rgba(11, 25, 44, 0.10); }
+nav {
+  max-width: 1200px; margin: 0 auto; padding: 0.85rem 1.5rem;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.brand {
+  font-family: var(--serif); font-size: 1.35rem; font-weight: 700;
+  color: var(--ucas); text-decoration: none; display: inline-flex; align-items: center; gap: 0.45rem;
+  letter-spacing: -0.01em;
+}
+.brand-mark {
+  display: inline-grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 8px; background: linear-gradient(135deg, var(--ucas), var(--teal));
+  color: #fff; font-size: 0.9rem; box-shadow: 0 4px 12px rgba(13, 148, 136, 0.25);
+}
+.navlinks { display: flex; gap: 1.5rem; align-items: center; flex-wrap: wrap; }
+.navlinks a {
+  text-decoration: none; color: var(--muted); font-size: 0.86rem; font-weight: 600;
+  transition: color 0.2s; position: relative;
+}
+.navlinks a:not(.nav-btn)::after {
+  content: ""; position: absolute; left: 0; bottom: -4px; width: 0; height: 2px;
+  background: var(--teal); transition: width 0.22s ease; border-radius: 2px;
+}
+.navlinks a:not(.nav-btn):hover { color: var(--ucas); }
+.navlinks a:not(.nav-btn):hover::after { width: 100%; }
+.nav-btn {
+  background: var(--ucas); color: #fff !important; padding: 0.42rem 0.95rem;
+  border-radius: 999px; transition: transform 0.2s, box-shadow 0.2s !important;
+}
+.nav-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 18px -4px rgba(27, 73, 101, 0.35); }
+
+main { max-width: 1200px; margin: 0 auto; padding: 2.5rem 1.5rem 5.5rem; }
+section { margin-bottom: 5rem; }
+
+/* SCROLL REVEAL */
+[data-reveal] {
+  opacity: 0; transform: translateY(20px);
+  transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1), transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-reveal].revealed { opacity: 1; transform: translateY(0); }
+
+.tag {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  font-family: var(--mono); font-size: 0.72rem; font-weight: 700;
+  color: var(--teal-deep); text-transform: uppercase; letter-spacing: 0.11em;
+  background: var(--teal-soft); padding: 0.24rem 0.62rem; border-radius: 999px;
+}
+h1 {
+  font-family: var(--serif); font-size: clamp(2.7rem, 4.8vw, 3.85rem);
+  line-height: 1.06; margin: 0.55rem 0 0.75rem; letter-spacing: -0.02em;
+}
+h1 span { color: var(--teal); }
+h2 { font-family: var(--serif); font-size: clamp(1.75rem, 2.8vw, 2.25rem); margin-top: 0.45rem; letter-spacing: -0.015em; line-height: 1.18; }
+h3 { font-family: var(--serif); font-size: 1.35rem; color: var(--ink); margin-bottom: 0.6rem; }
+.sub-lead { color: var(--muted); font-size: 1.06rem; max-width: none; margin-bottom: 1.5rem; }
+
+.card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 20px;
+  padding: 1.6rem; box-shadow: var(--shadow-md);
+  transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+.card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-lg); }
+
+/* HERO */
+.hero {
+  display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 2rem; align-items: center;
+  padding: 1.2rem 0 0.5rem;
+}
+.hero-badges { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.25rem; }
+.edition-pill {
+  font-family: var(--mono); font-size: 0.71rem; font-weight: 600;
+  color: var(--ucas); background: var(--ucas-soft); padding: 0.24rem 0.62rem; border-radius: 999px;
+}
+.btns { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+.btn {
+  padding: 0.66rem 1.25rem; border-radius: 11px; font-size: 0.88rem; font-weight: 600;
+  text-decoration: none; border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+  cursor: pointer; transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  display: inline-flex; align-items: center; gap: 0.45rem;
+}
+.btn.primary {
+  background: linear-gradient(135deg, var(--ucas), #14384E); color: #fff; border-color: var(--ucas);
+  box-shadow: 0 8px 20px -6px rgba(27, 73, 101, 0.4);
+}
+.btn.primary:hover { transform: translateY(-2px); box-shadow: 0 12px 26px -6px rgba(13, 148, 136, 0.42); }
+.btn:hover:not(:disabled) { transform: translateY(-1.5px); border-color: var(--ucas); }
+.btn:disabled { opacity: 0.42; cursor: not-allowed; }
+.btn.playing { background: var(--teal); border-color: var(--teal); color: #fff; }
+
+.kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.85rem; margin-top: 1.6rem; }
+.kpi {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+  padding: 0.95rem 1.05rem; box-shadow: var(--shadow-sm); position: relative; overflow: hidden;
+  transition: transform 0.22s ease, border-color 0.22s ease;
+}
+.kpi::before {
+  content: ""; position: absolute; top: 0; left: 0; width: 100%; height: 3px;
+  background: linear-gradient(90deg, var(--ucas), var(--teal)); opacity: 0.75;
+}
+.kpi:hover { transform: translateY(-2px); border-color: var(--teal); }
+.kpi strong { display: block; font-family: var(--mono); font-size: 1.48rem; color: var(--ucas); line-height: 1.2; }
+.kpi span { font-size: 0.77rem; color: var(--muted); font-weight: 500; }
+
+.hero-substrip {
+  margin-top: 0.85rem; padding: 0.58rem 0.9rem; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.8); border: 1px dashed var(--border-strong);
+  font-family: var(--mono); font-size: 0.74rem; color: var(--ink-soft);
+  display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center;
+}
+.hero-substrip b { color: var(--teal-deep); }
+
+.hero-vis {
+  background: linear-gradient(160deg, #0B192C 0%, #122942 100%);
+  border-radius: 22px; padding: 1.1rem;
+  box-shadow: 0 28px 60px -18px rgba(11, 25, 44, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  position: relative;
+}
+.hero-vis-head {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 0.5rem; font-family: var(--mono); font-size: 0.68rem; color: #94A3B8;
+}
+.live-dot { display: inline-flex; align-items: center; gap: 0.38rem; color: #5EEAD4; }
+.live-dot i {
+  width: 7px; height: 7px; border-radius: 50%; background: #5EEAD4;
+  box-shadow: 0 0 0 0 rgba(94, 234, 212, 0.7);
+  animation: pulse-ring 1.8s infinite;
+}
+@keyframes pulse-ring {
+  0% { box-shadow: 0 0 0 0 rgba(94, 234, 212, 0.65); }
+  70% { box-shadow: 0 0 0 8px rgba(94, 234, 212, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(94, 234, 212, 0); }
+}
+#terrain { width: 100%; height: 272px; display: block; border-radius: 12px; }
+.hero-question {
+  position: relative; margin: 0.35rem 0.25rem 0.15rem; padding: 0.65rem 0.85rem;
+  border-radius: 10px; background: #ECFDF5; color: #1B4965;
+  font-size: 0.82rem; line-height: 1.42; opacity: 0; transition: opacity 0.3s;
+}
+.hero-question strong { display: block; color: var(--teal-deep); font-size: 0.68rem; font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 0.15rem; }
+.hero-question::before { content: ""; position: absolute; top: -6px; right: 13%; width: 12px; height: 12px; background: #ECFDF5; transform: rotate(45deg); }
+
+/* 01: FUNNEL WITH FLOW ARROWS */
+.funnel-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.25rem; margin-top: 1.35rem; position: relative; }
+.f-box {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 18px;
+  padding: 1.35rem; position: relative; transition: all 0.25s ease; box-shadow: var(--shadow-sm);
+}
+.f-box:hover { transform: translateY(-4px); box-shadow: var(--shadow-md); border-color: var(--ucas); }
+.f-box:not(:last-child)::after {
+  content: "→"; position: absolute; right: -0.95rem; top: 50%; transform: translateY(-50%);
+  font-family: var(--mono); font-size: 1rem; font-weight: 700; color: var(--teal);
+  animation: nudge-arrow 1.8s ease-in-out infinite;
+}
+@keyframes nudge-arrow {
+  0%, 100% { transform: translate(0, -50%); opacity: 0.55; }
+  50% { transform: translate(3px, -50%); opacity: 1; }
+}
+.f-box.hi {
+  border-color: var(--teal);
+  background: linear-gradient(180deg, #F0FDFA 0%, #FFFFFF 100%);
+}
+.f-step-num { font-family: var(--mono); font-size: 0.68rem; color: var(--muted); margin-bottom: 0.25rem; }
+.f-num { font-family: var(--mono); font-size: 1.65rem; font-weight: 700; color: var(--ucas); margin: 0.35rem 0; }
+.f-box.hi .f-num { color: var(--teal); }
+.f-label { font-weight: 700; font-size: 0.96rem; color: var(--ink); }
+.f-meta { font-family: var(--mono); font-size: 0.74rem; color: var(--muted); margin-top: 0.35rem; }
+.source-list { display: flex; flex-wrap: wrap; gap: 0.38rem 0.65rem; list-style: none; padding: 0; margin: 0.5rem 0; font-size: 0.82rem; font-weight: 600; color: var(--ucas); }
+.source-list li { background: rgba(13, 148, 136, 0.08); padding: 0.16rem 0.48rem; border-radius: 6px; }
+
+/* 02: HYPOTHESIS EVOLUTION THEATER */
+.theater-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 22px;
+  padding: 1.5rem; box-shadow: var(--shadow-lg); margin: 1.5rem 0 2rem;
+  position: relative; overflow: hidden;
+}
+.theater-card::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 4px;
+  background: linear-gradient(90deg, var(--ucas), var(--teal), #38BDF8);
+}
+.theater-bar {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+  gap: 0.85rem; padding-bottom: 1.1rem; border-bottom: 1px solid var(--border);
+}
+.theater-title-wrap strong { font-family: var(--serif); font-size: 1.3rem; display: block; }
+.theater-title-wrap span { font-size: 0.82rem; color: var(--muted); }
+.theater-controls { display: flex; flex-wrap: wrap; gap: 0.55rem; align-items: center; }
+.theater-controls select {
+  max-width: min(72vw, 310px); padding: 0.52rem 0.75rem; border-radius: 10px;
+  border: 1px solid var(--border-strong); background: var(--bg); color: var(--ink);
+  font-family: var(--sans); font-size: 0.82rem; font-weight: 600;
+}
+
+.theater-timeline { position: relative; margin: 1.35rem 0 1.4rem; padding: 0 0.5rem; }
+.theater-track {
+  position: absolute; left: 2rem; right: 2rem; top: 15px; height: 4px;
+  background: #E2E8F0; border-radius: 99px; overflow: hidden; z-index: 1;
+}
+.theater-track-fill {
+  height: 100%; background: linear-gradient(90deg, var(--ucas), var(--teal));
+  transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.theater-steps {
+  display: flex; justify-content: space-between; position: relative; z-index: 2; gap: 0.4rem;
+}
+.t-step {
+  background: transparent; border: 0; cursor: pointer; display: flex; flex-direction: column;
+  align-items: center; gap: 0.25rem; padding: 0 0.35rem; font-family: var(--mono);
+}
+.t-dot {
+  width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--surface); border: 2px solid var(--border-strong); color: var(--muted);
+  font-size: 0.78rem; font-weight: 700; transition: all 0.25s ease;
+}
+.t-step.done .t-dot { background: var(--ucas); border-color: var(--ucas); color: #fff; }
+.t-step.active .t-dot {
+  background: var(--teal); border-color: var(--teal); color: #fff; transform: scale(1.14);
+  box-shadow: 0 0 0 5px rgba(13, 148, 136, 0.18);
+}
+.t-ver { font-size: 0.78rem; font-weight: 700; color: var(--ink); }
+.t-fv { font-size: 0.68rem; color: var(--muted); }
+.t-step.active .t-ver { color: var(--teal-deep); }
+
+.theater-grid { display: grid; grid-template-columns: 0.88fr 1.12fr; gap: 1.5rem; align-items: start; }
+.theater-visual {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 16px; padding: 1.1rem;
+  display: flex; flex-direction: column; gap: 0.9rem;
+}
+.radar-head { display: flex; justify-content: space-between; align-items: center; font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+.radar-leg { display: flex; gap: 0.75rem; }
+.radar-leg span { display: inline-flex; align-items: center; gap: 0.3rem; }
+.radar-leg i { width: 10px; height: 3px; display: inline-block; border-radius: 2px; }
+#theater-radar { width: 100%; max-width: 280px; height: auto; margin: 0 auto; display: block; }
+
+.tm-score-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+.tm-box {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+  padding: 0.65rem 0.5rem; text-align: center;
+}
+.tm-box span { display: block; font-family: var(--mono); font-size: 0.65rem; color: var(--muted); text-transform: uppercase; }
+.tm-box strong { font-family: var(--mono); font-size: 1.2rem; color: var(--ucas); }
+.tm-box.main { border-color: var(--teal); background: linear-gradient(180deg, #F0FDFA, #fff); }
+.tm-box.main strong { color: var(--teal-deep); }
+.tm-delta { display: block; font-style: normal; font-family: var(--mono); font-size: 0.66rem; font-weight: 700; margin-top: 0.1rem; }
+.tm-delta.pos { color: var(--teal-deep); }
+.tm-delta.neg { color: var(--coral); }
+
+.tm-gates { display: flex; flex-wrap: wrap; gap: 0.45rem; justify-content: center; margin-top: 0.25rem; }
+.tm-gate {
+  display: inline-flex; align-items: center; gap: 0.32rem;
+  font-family: var(--mono); font-size: 0.69rem; font-weight: 600;
+  padding: 0.25rem 0.55rem; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+}
+.tm-gdot { width: 7px; height: 7px; border-radius: 50%; background: #94A3B8; }
+.tm-gate.pass { color: var(--teal-deep); border-color: rgba(13, 148, 136, 0.35); background: var(--teal-soft); }
+.tm-gate.pass .tm-gdot { background: var(--teal); }
+.tm-gate.fail { color: var(--coral); border-color: rgba(225, 29, 72, 0.3); background: var(--coral-soft); }
+.tm-gate.fail .tm-gdot { background: var(--coral); }
+
+.ax-list { display: flex; flex-direction: column; gap: 0.42rem; margin: 0.8rem 0 0.6rem; padding: 0.7rem 0.8rem; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+.ax-row { display: grid; grid-template-columns: 5.8rem 1fr 2.4rem 3.8rem; align-items: center; gap: 0.5rem; font-family: var(--mono); font-size: 0.7rem; }
+.ax-row.up { background: rgba(13, 148, 136, 0.06); border-radius: 6px; padding: 0.12rem 0.25rem; margin: -0.12rem -0.25rem; }
+.ax-name { color: var(--ink-soft); font-weight: 600; }
+.ax-track { height: 6px; background: #E2E8F0; border-radius: 99px; overflow: hidden; }
+.ax-fill { height: 100%; background: var(--ucas); border-radius: 99px; transition: width 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+.ax-row.up .ax-fill { background: var(--teal); }
+.ax-val { text-align: right; color: var(--ink); font-weight: 700; }
+.ax-delta { text-align: right; color: var(--muted); font-weight: 700; }
+.ax-delta.up { color: var(--teal-deep); }
+.ax-delta.down { color: var(--coral); }
+
+.theater-content { display: flex; flex-direction: column; gap: 0.85rem; }
+.tc-fade { animation: fadeSlide 0.32s ease-out; }
+@keyframes fadeSlide { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+.tc-breakthrough {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.75rem;
+  background: linear-gradient(90deg, rgba(13, 148, 136, 0.12), rgba(27, 73, 101, 0.06));
+  border: 1px solid rgba(13, 148, 136, 0.35); border-radius: 12px; padding: 0.65rem 0.9rem;
+  font-size: 0.8rem; color: var(--ink);
+}
+.tc-bt-tag { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; background: var(--teal); color: #fff; padding: 0.18rem 0.5rem; border-radius: 6px; }
+.tc-bt-text b { color: var(--teal-deep); }
+.tc-bt-reason { font-size: 0.81rem; color: var(--ink-soft); line-height: 1.48; margin: 0.35rem 0 0; }
+.tc-takeaways { list-style: none; padding: 0; margin: 0.45rem 0 0; display: flex; flex-direction: column; gap: 0.38rem; width: 100%; }
+.tc-takeaway { display: flex; align-items: baseline; gap: 0.48rem; font-size: 0.8rem; line-height: 1.44; color: var(--ink-soft); }
+.tc-tag { flex-shrink: 0; font-family: var(--mono); font-size: 0.63rem; font-weight: 700; padding: 0.12rem 0.42rem; border-radius: 5px; letter-spacing: 0.04em; }
+.tc-tag.fix { background: var(--teal); color: #fff; }
+.tc-tag.sig { background: var(--ucas); color: #fff; }
+.tc-tag.scp { background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; }
+.tc-var { background: rgba(13, 148, 136, 0.14); color: var(--teal-deep); padding: 0.04rem 0.3rem; border-radius: 4px; font-family: var(--mono); font-size: 0.76em; font-weight: 600; }
+.tc-changes-wrap { display: flex; flex-direction: column; gap: 0.6rem; }
+.tc-change-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0.8rem 0.9rem; }
+.tc-change-field { display: inline-block; font-family: var(--mono); font-size: 0.69rem; font-weight: 700; color: var(--ucas); text-transform: uppercase; background: var(--ucas-soft); padding: 0.14rem 0.45rem; border-radius: 5px; margin-bottom: 0.45rem; }
+.tc-change-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.tc-before, .tc-after { padding: 0.55rem 0.7rem; border-radius: 8px; font-size: 0.79rem; line-height: 1.44; }
+.tc-before { background: rgba(225, 29, 72, 0.06); border: 1px solid rgba(225, 29, 72, 0.18); color: #881337; }
+.tc-after { background: rgba(13, 148, 136, 0.08); border: 1px solid rgba(13, 148, 136, 0.25); color: #115E59; }
+.tc-before em, .tc-after em { display: block; font-style: normal; font-family: var(--mono); font-size: 0.65rem; font-weight: 700; text-transform: uppercase; margin-bottom: 0.2rem; opacity: 0.85; }
+.tc-before p, .tc-after p { margin: 0; }
+@media (max-width: 720px) { .tc-change-cols { grid-template-columns: 1fr; } }
+.tc-upd {
+  display: inline-block; font-family: var(--mono); font-size: 0.65rem; font-weight: 700;
+  background: var(--teal-soft); color: var(--teal-deep); padding: 0.1rem 0.42rem; border-radius: 5px;
+  margin-left: 0.3rem; vertical-align: middle; text-transform: uppercase;
+}
+.tc-spotlight {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0.85rem 1rem;
+  font-size: 0.83rem; color: var(--ink-soft);
+}
+.tc-spotlight.hot { border-color: var(--teal); background: linear-gradient(180deg, #F0FDFA, #FFFFFF); box-shadow: 0 6px 18px -10px rgba(13, 148, 136, 0.35); }
+.tc-spot-head { font-family: var(--mono); font-size: 0.71rem; font-weight: 700; color: var(--ucas); text-transform: uppercase; margin-bottom: 0.3rem; }
+.tc-block { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 1.1rem; }
+.tc-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; gap: 0.5rem; flex-wrap: wrap; }
+.tc-badge { font-family: var(--mono); font-size: 0.76rem; font-weight: 700; background: var(--ucas); color: #fff; padding: 0.2rem 0.6rem; border-radius: 6px; }
+.tc-meta { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+.tc-block h4 { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; color: var(--teal-deep); margin-bottom: 0.25rem; }
+.tc-rq { font-family: var(--serif); font-size: 1.12rem; line-height: 1.42; color: var(--ink); margin-bottom: 0.6rem; }
+.tc-sub { font-size: 0.84rem; color: var(--ink-soft); margin-top: 0.35rem; }
+
+.tc-critique {
+  background: #FFFBEB; border: 1px solid #FDE68A; border-left: 4px solid var(--amber);
+  border-radius: 12px; padding: 0.9rem 1rem; font-size: 0.84rem; color: #78350F;
+}
+.tc-crit-head { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; margin-bottom: 0.3rem; color: #92400E; }
+
+.tc-diff-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 0.9rem 1rem; }
+.tc-diff-title { font-family: var(--mono); font-size: 0.72rem; font-weight: 700; color: var(--ucas); text-transform: uppercase; margin-bottom: 0.55rem; }
+.tc-diff-item { font-size: 0.82rem; margin-bottom: 0.6rem; }
+.tc-diff-item:last-child { margin-bottom: 0; }
+.tc-diff-field { display: block; font-family: var(--mono); font-size: 0.7rem; font-weight: 700; color: var(--muted); text-transform: uppercase; margin-bottom: 0.2rem; }
+.tc-diff-item del { display: block; background: var(--coral-soft); color: #9F1239; padding: 0.42rem 0.6rem; border-radius: 6px; text-decoration: none; margin-bottom: 0.25rem; }
+.tc-diff-item ins { display: block; background: var(--teal-soft); color: #115E59; padding: 0.42rem 0.6rem; border-radius: 6px; text-decoration: none; }
+.tc-note { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); background: var(--bg); padding: 0.75rem 1rem; border-radius: 10px; border: 1px dashed var(--border-strong); }
+
+/* 500-IDEA TELEMETRY */
+.tel-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 1.5rem; margin-top: 1.5rem; }
+.bar-note { margin-top: 0.85rem; font-family: var(--mono); font-size: 0.77rem; color: var(--ucas); background: #F0F5F9; padding: 0.6rem 0.85rem; border-radius: 10px; }
+.split-bar { height: 34px; border-radius: 10px; overflow: hidden; display: flex; margin: 0.8rem 0; font-family: var(--mono); font-size: 0.78rem; font-weight: 700; }
+.sp-up { width: 65.4%; background: linear-gradient(90deg, var(--teal), #14B8A6); color: #fff; display: flex; align-items: center; padding-left: 0.85rem; }
+.sp-flat { width: 34.6%; background: #E2E8F0; color: #334155; display: flex; align-items: center; justify-content: flex-end; padding-right: 0.85rem; }
+
+/* 03: BENCHMARK COMPOSITION BAR */
+.comp-card { margin-top: 1.25rem; padding: 1.35rem 1.5rem; }
+.comp-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+.comp-head strong { font-family: var(--serif); font-size: 1.2rem; }
+.comp-head span { font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
+.comp-bar {
+  height: 38px; border-radius: 11px; overflow: hidden; display: flex;
+  box-shadow: inset 0 1px 3px rgba(11, 25, 44, 0.08);
+}
+.comp-seg {
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 0.78rem; font-weight: 700; color: #fff;
+  transition: filter 0.2s, transform 0.2s; cursor: default; white-space: nowrap; padding: 0 0.5rem;
+}
+.comp-seg:hover { filter: brightness(1.08); }
+.comp-seg.s1 { width: 47.29%; background: var(--ucas); }
+.comp-seg.s2 { width: 27.59%; background: var(--teal); }
+.comp-seg.s3 { width: 25.12%; background: #3B82F6; }
+.comp-legend {
+  display: flex; flex-wrap: wrap; gap: 1rem 1.8rem; margin-top: 0.8rem;
+  font-size: 0.82rem; color: var(--ink-soft);
+}
+.comp-legend span { display: inline-flex; align-items: center; gap: 0.45rem; font-weight: 600; }
+.comp-legend i { width: 11px; height: 11px; border-radius: 3px; display: inline-block; }
+
+/* 03: 3D VOLUME */
+.vol-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; align-items: center; margin-top: 1.25rem; }
+#volume_canvas { width: 100%; height: 295px; background: var(--bg); border-radius: 14px; border: 1px solid var(--border); cursor: grab; }
+#volume_canvas:active { cursor: grabbing; }
+.rank-list { display: flex; flex-direction: column; gap: 0.8rem; }
+.r-item { display: flex; flex-direction: column; gap: 0.28rem; }
+.r-head { display: flex; justify-content: space-between; font-size: 0.86rem; font-weight: 600; }
+.r-track { height: 10px; background: #F1F5F9; border-radius: 99px; overflow: hidden; }
+.r-fill { height: 100%; border-radius: 99px; transition: width 0.8s cubic-bezier(0.22, 1, 0.36, 1); }
+
+details { margin-top: 1.25rem; }
+summary { font-family: var(--mono); font-size: 0.78rem; font-weight: 700; color: var(--ucas); cursor: pointer; }
+.fig-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1rem; margin-top: 0.8rem; }
+.fig-row img { width: 100%; border-radius: 12px; border: 1px solid var(--border); background: #fff; }
+
+footer {
+  max-width: 1200px; margin: 0 auto; padding: 2rem 1.5rem 3.5rem;
+  border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center;
+  flex-wrap: wrap; gap: 1rem; font-size: 0.85rem; color: var(--muted);
+}
+footer a { color: var(--ucas); text-decoration: none; font-weight: 600; }
+
+/* TABLE HOVER */
+.baseline-heatmap tbody tr { transition: transform 0.15s ease, filter 0.15s ease; }
+.baseline-heatmap tbody tr:hover { filter: brightness(0.97); }
+
+
+#cases .study{display:grid;grid-template-columns:1fr 1.24fr;gap:clamp(22px,4vw,56px);align-items:center;border-top:1px solid #b8c9be;padding:36px 0}
+#cases .study h3{font-size:clamp(22px,2vw,30px);line-height:1.17;letter-spacing:-.03em;margin:12px 0 18px}
+.study p{font-size:16px;line-height:1.56;margin:12px 0}
+.study .topic{font:600 12px var(--mono);color:#17634c;letter-spacing:.06em;text-transform:uppercase}
+.study figure{margin:0;background:white;border:1px solid #d8dfd6;border-radius:14px;padding:clamp(10px,1.5vw,22px)}
+.study img{width:100%;display:block}
+.study figcaption{font-size:14px;line-height:1.5;color:#44554e;margin-top:14px;text-align:left}
+.study .finding{border-left:3px solid #58a479;padding-left:14px}
+.study a{display:block;cursor:zoom-in}
+@media(max-width:880px){#cases .study{grid-template-columns:1fr;gap:12px;padding:20px 0}}
+@media (max-width: 920px) {
+  .hero, .funnel-row, .theater-grid, .tel-grid, .vol-grid, .fig-row, .pf-compare { grid-template-columns: 1fr; }
+  .f-box:not(:last-child)::after { display: none; }
+  .pf-arrow-track { width: 100%; max-width: 180px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-reveal] { opacity: 1; transform: none; transition: none; }
+  .f-box:not(:last-child)::after, .live-dot i { animation: none; }
+
+}
+</style>
+<link rel="stylesheet" href="global_evolution.css">
+<link rel="stylesheet" href="site_v5.css">
+<link rel="stylesheet" href="results.css"></head>
+<body>
+
+<div id="scroll-progress" aria-hidden="true"></div>
+
+<header id="site-header" class="v5-header">
+  <div class="v5-nav-wrap">
+    <a class="brand" href="#top" aria-label="DataHypGen home"><span class="brand-mark" aria-hidden="true">◈</span><span>DataHypGen</span></a>
+    <button class="v5-menu-btn" id="v5-menu-btn" type="button" aria-expanded="false" aria-controls="v5-primary-nav"><span class="v5-menu-label">Menu</span></button>
+    <nav class="v5-nav" id="v5-primary-nav" aria-label="Primary">
+      <a href="#overview-film">Film</a>
+      <a href="#funnel">Method</a>
+      <a href="#forest-details">Forest</a>
+      <a href="#theater">Replay</a>
+      <a href="#volume">Benchmark</a>
+      <a href="#evaluation-results">Results</a>
+      <a href="#cases">Cases</a>
+      <a class="nav-btn" href="https://anonymous.4open.science/" target="_blank" rel="noopener">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+<div class="v5-scrim" id="v5-scrim" aria-hidden="true"></div>
+
+<main id="top">
+  <!-- V5 HERO / RESEARCH CONSOLE -->
+  <section class="lab-hero" aria-labelledby="hero-title">
+    <div class="lab-hero-inner">
+      <div class="hero-top">
+        <div class="hero-copy">
+          <p class="hero-kicker">DataHypGen · Cross-dataset scientific ideation</p>
+          <h1 id="hero-title"><span class="hero-line">From isolated datasets </span><span class="hero-line">to worthwhile research questions<span class="hero-dot">.</span></span></h1>
+          <p class="hero-lede">No preset topic or task. DataHypGen turns fragmented Earth-observation datasets, retrieved literature and Socratic critique into <strong>cross-dataset connections and falsifiable proposals</strong>, then checks data access before a proposal leaves the loop.</p>
+          <div class="hero-actions">
+            <a class="v5-btn primary" href="#overview-film">Watch the 60-second overview</a>
+            <a class="v5-btn" href="#forest-details">Explore the evolution forest</a>
+            <a class="v5-btn ghost" href="#evaluation-results">Compare systems →</a>
+          </div>
+          <dl class="hero-stats" aria-label="Key numbers">
+            <div><dt>Benchmark tasks</dt><dd>203</dd></div>
+            <div><dt>Unique reference DOIs</dt><dd>10,224</dd></div>
+            <div><dt>Revised versions selected</dt><dd>83.8%<small>419/500</small></dd></div>
+          </dl>
+        </div>
+
+        <aside class="hero-forest" aria-label="Evolution forest overview">
+          <div class="c-head"><span>Evolution forest</span><span class="c-tag">Recorded runs</span></div>
+          <div class="forest-stats">
+            <div><b>1,743</b><span>Nodes</span></div>
+            <div><b>6</b><span>Task trees</span></div>
+            <div><b>17</b><span>Levels</span></div>
+          </div>
+          <div class="hero-forest-figure">
+            <img src="media/forest-preview.svg" alt="Branching overview of 1,743 recorded DataHypGen evolution nodes across six dataset tasks." decoding="async">
+          </div>
+          <div class="c-foot">
+            <span>Drawn from the recorded parent–child graph.</span>
+            <a href="#forest-details">Open the explorer →</a>
+          </div>
+        </aside>
+      </div>
+
+      <div class="hero-console" aria-label="DataHypGen system snapshot">
+        <div class="console-bar">
+          <span>Recorded evidence snapshot</span>
+          <span class="console-status"><i aria-hidden="true"></i> 203 benchmark tasks · 10,224 reference DOIs</span>
+        </div>
+        <div class="console-grid">
+          <article class="c-panel c-loop">
+            <p class="c-kicker">Discovery loop</p>
+            <h2 class="c-title">From a dataset to a proposal worth testing.</h2>
+            <ol class="loop-steps">
+              <li><span>01</span><strong>Dataset portrait</strong><em>bands · CRS · anomalies</em></li>
+              <li><span>02</span><strong>Literature &amp; ideas</strong><em>3 dimensions · 5 directions</em></li>
+              <li><span>03</span><strong>Socratic refinement</strong><em>two branches · six axes</em></li>
+              <li><span>04</span><strong>ResourceCheck</strong><em>verify required observations</em></li>
+            </ol>
+            <p class="c-loop-foot">Every step is tied to a source, a critique or a check.</p>
+          </article>
+          <article class="c-panel c-score">
+            <p class="c-kicker">System comparisons</p>
+<div class="c-case-grid"><div><b>71.3</b><span>Capability Overall</span></div><div><b>0.193</b><span>Benchmark Volume</span></div></div>
+<p class="c-note">DataHypGen leads by 4.7 points on the capability test and reaches 1.30× the strongest baseline’s Volume on the benchmark.</p></article>
+          <article class="c-panel c-case">
+            <p class="c-kicker">Empirical validation</p>
+            <div class="c-case-val"><b>12/20</b><span>hypotheses supported<br>across four studies</span></div>
+            <div class="c-case-grid">
+              <div><b>2</b><span>fully supported</span></div>
+              <div><b>10</b><span>partially supported</span></div>
+            </div>
+            <p class="c-note">Eight hypotheses lacked support.</p>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 00: OVERVIEW FILM -->
+  <section id="overview-film" class="v5-film-band" aria-labelledby="film-title">
+    <div class="v5-film-inner">
+      <div class="film-copy">
+        <span class="v5-eyebrow">00 / Overview film</span>
+        <h2 id="film-title">See the whole method in sixty seconds.</h2>
+        <p class="film-lede">Follow a question from the first observations to a comparison with published research, then explore two empirical tests.</p>
+        <ul class="film-chapters" aria-label="Film chapters">
+          <li><button type="button" data-film-time="0"><span class="chapter-time">00:00</span> The question</button></li>
+          <li><button type="button" data-film-time="11"><span class="chapter-time">00:11</span> Generation and evaluation</button></li>
+          <li><button type="button" data-film-time="28"><span class="chapter-time">00:28</span> Three-axis benchmark</button></li>
+          <li><button type="button" data-film-time="35"><span class="chapter-time">00:35</span> Fire and debris flows</button></li>
+        </ul>
+        <div class="film-actions">
+          <a class="v5-btn" href="media/DataHypGen-overview.mp4" download>Download MP4 ↓</a>
+          <a class="v5-btn ghost" href="#cases">Explore both studies →</a>
+        </div>
+      </div>
+      <figure class="film-player">
+        <div class="film-player-frame">
+          <video controls preload="metadata" poster="media/DataHypGen-overview-poster.jpg" aria-label="DataHypGen 60-second overview film">
+            <source src="media/DataHypGen-overview.mp4" type="video/mp4">
+            <track kind="captions" src="media/DataHypGen-overview.en.vtt" srclang="en" label="English" default>
+            Your browser does not support HTML video. <a href="media/DataHypGen-overview.mp4">Download the overview film</a>.
+          </video>
+        </div>
+        <figcaption><span>60 seconds · English narration (AI voice)</span><span>Captions available · 1920 × 1080</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <div class="v5-page">
+
+  <!-- 01: HIGH-THROUGHPUT SCREENING -->
+  <section id="funnel" data-reveal>
+    <span class="tag">01 / Identify the gap</span>
+    <h2>What can these observations reveal?</h2>
+    <p class="sub-lead" style="margin-bottom:1.1rem;">Every proposal starts with what the data actually contains — its bands, coordinate system, coverage and quirks — and with what the literature has and has not already tested.</p>
+    <div class="funnel-row">
+      <div class="f-box">
+        <div class="f-step-num">STAGE 01</div>
+        <div class="f-label">Dataset Portrait</div>
+        <div class="f-num">Coverage</div>
+        <div class="f-meta">Variables · Space and time · Anomalies</div>
+      </div>
+      <div class="f-box">
+        <div class="f-step-num">STAGE 02</div>
+        <div class="f-label">Literature Mapping</div>
+        <div class="f-num">3 dimensions</div>
+        <div class="f-meta">Datasets · Applications · Methods</div>
+      </div>
+      <div class="f-box">
+        <div class="f-step-num">STAGE 03</div>
+        <div class="f-label">Hypothesis generation</div>
+        <div class="f-num">5 directions</div>
+        <div class="f-meta">Screen candidates and select seeds</div>
+      </div>
+      <div class="f-box hi">
+        <div class="f-step-num">STAGE 04</div>
+        <div class="f-label">ResourceCheck</div>
+        <ul class="source-list" aria-label="ResourceCheck data sources">
+          <li>Google Earth Engine</li><li>NASA CMR</li><li>OpenStreetMap</li><li>Planetary Computer</li>
+        </ul>
+        <div class="f-meta">Data availability checked</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02: HYPOTHESIS GENERATION & EVOLUTION WORKFLOW -->
+  <section id="evolution" data-reveal>
+    <span class="tag">02 / Refine with evidence</span>
+    <h2>From data portrait to falsifiable proposal</h2>
+    <p class="sub-lead" style="margin-bottom:1.1rem;">DataHypGen groups studies by dataset, application and method. Shared studies reveal how researchers combine observations. Five lines of inquiry explore hidden states, patterns, mechanisms, discrepancies and impacts. After screening candidates, the system selects one seed per surviving direction and questions the evidence for its claims.</p>
+
+    <div class="benchmark-stage" id="pipeline-flow" style="margin-bottom:1.5rem;">
+      <svg id="pipeline-svg" viewBox="0 0 920 370" role="img" aria-labelledby="pipeline-update"></svg>
+      <div class="benchmark-controls">
+        <button class="btn primary" id="pipeline-play" type="button">Pause</button>
+        <button class="btn" id="pipeline-replay" type="button">↻ Replay</button>
+        <div class="benchmark-chapters" aria-label="Hypothesis generation and evolution stages">
+          <button type="button" data-pipe-step="0">1. Dataset portrait</button>
+          <button type="button" data-pipe-step="1">2. Clusters &amp; candidate ideas</button>
+          <button type="button" data-pipe-step="2">3. Socratic refinement</button>
+          <button type="button" data-pipe-step="3">4. Proposal &amp; ResourceCheck</button>
+        </div>
+      </div>
+      <p id="pipeline-update" aria-live="polite"></p>
+      <p class="benchmark-caption">DataHypGen selected a revised version for 419 of 500 hypotheses (83.8%). Only six seeds met the stopping criteria before questioning.</p>
+    </div>
+
+    <details class="v5-forest-details" id="forest-details" open style="margin-bottom:1.5rem;">
+      <summary>Interactive Trajectory Explorer · Global Socratic Evolution Forest (1,743 Nodes) ▾</summary>
+      <p class="v5-forest-lead">One recorded parent-child graph across six dataset tasks. Its 1,743 nodes include 153 draft versions, 55 selection records, 918 critique axes and 306 axis groups and 140 candidate ideas — nodes, not only hypotheses. Start with a task, then zoom into its lineage; the minimap locates you in the full map.</p>
+      <p id="forest-loading" class="v5-forest-loading" role="status" aria-live="polite">Loading the 1,743-node recorded evolution forest…</p>
+      <div id="forest" class="forest">
+      <div class="forest-tools">
+        <label>Dataset <select id="forest-focus"><option value="">All datasets · overview</option></select></label>
+        <label><input id="forest-pruned" type="checkbox" checked> Show filtered / sleeping</label>
+        <button class="btn primary" id="forest-play">▶ Play Split Animation</button>
+        <button class="btn" id="forest-zoom-in" aria-label="Zoom in">+</button>
+        <button class="btn" id="forest-zoom-out" aria-label="Zoom out">−</button>
+        <button class="btn" id="forest-reset" title="Show all 1,743 nodes">Full overview</button>
+        <button class="btn" id="forest-full">Full screen</button>
+      </div>
+      <div class="forest-stages" id="forest-stages" aria-label="Hypothesis generation and evolution stages">
+        <div class="fs-step" data-fstage="profile"><span>01</span>Dataset Portrait</div>
+        <div class="fs-arrow">→</div>
+        <div class="fs-step" data-fstage="literature"><span>02</span>Literature Grounding</div>
+        <div class="fs-arrow">→</div>
+        <div class="fs-step" data-fstage="questioning"><span>03</span>Socratic Questioning</div>
+        <div class="fs-arrow">→</div>
+        <div class="fs-step" data-fstage="evolution"><span>04</span>Evolution &amp; Selection</div>
+      </div>
+      <div class="forest-overview" id="forest-overview" aria-label="Task overview"></div>
+      <div class="forest-grid">
+        <div class="forest-stage"><svg id="forest-svg" aria-label="Global hypothesis evolution tree"></svg><canvas id="forest-map" width="150" height="108" aria-label="Minimap"></canvas></div>
+        <aside id="forest-inspector" aria-label="Node inspector" aria-live="polite"></aside>
+      </div>
+      <div class="forest-key"><b id="forest-scope"></b> · Scroll to zoom · Drag to pan · Click a node to inspect · <span style="color:#0d9488">Selected</span> · <span style="color:#e11d48">Filtered</span> · <span style="color:#64748b">Sleeping</span></div>
+    </div>
+    </details>
+
+    <!-- 500-IDEA TELEMETRY -->
+    <div class="tel-grid">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-family:var(--serif);font-size:1.25rem;">Selected Version (500 Ideas)</strong>
+          <span class="tag">419 revisions selected</span>
+        </div>
+        <svg id="native-ver-svg" width="100%" viewBox="0 0 520 225" aria-label="Selected version counts for 500 ideas"></svg>
+        <div class="bar-note" id="ver-note"></div>
+      </div>
+
+<div class="card"><h3>What does questioning improve?</h3>
+<p>With identical inputs and five rounds each, Socratic questioning produced the largest gains in reproducibility readiness and validation design.</p>
+<div id="paired"></div><small>Orange · ordinary reflection &nbsp; / &nbsp; Green · Socratic questioning. Select a row for both scores.</small><p id="pairinfo" aria-live="polite"></p></div></div>
+  </section>
+
+  <section id="theater" data-reveal>
+    <span class="tag">03 / Trace the reasoning</span>
+    <h2>Step through one hypothesis’s evolution</h2>
+    <p class="sub-lead" style="margin-bottom:0.5rem;">Recorded Socratic refinement trajectories show how six-axis critiques and semantic gates turn initial drafts into falsifiable hypotheses.</p>
+
+    <div id="hypothesis-theater" class="theater-card">
+      <div class="theater-bar">
+        <div class="theater-title-wrap">
+          <strong>Trajectory Replay &amp; Socratic Critique</strong>
+          <span>Recorded trace from DataHypGen runs</span>
+        </div>
+        <div class="theater-controls">
+          <select id="theater-case" aria-label="Select hypothesis trajectory"></select>
+          <button class="btn primary" id="theater-play" type="button">▶ Auto-Evolve</button>
+          <button class="btn" id="theater-prev" type="button" aria-label="Previous version">← Prev</button>
+          <button class="btn" id="theater-next" type="button" aria-label="Next version">Next →</button>
+        </div>
+      </div>
+
+      <div id="theater-timeline" class="theater-timeline"></div>
+
+      <div class="theater-grid">
+        <div class="theater-visual">
+          <div class="radar-head">
+            <span>6-AXIS SOCRATIC PROFILE</span>
+            <div class="radar-leg">
+              <span><i style="background:#64748B"></i>V₀</span>
+              <span><i style="background:#0D9488"></i>Current</span>
+            </div>
+          </div>
+          <svg id="theater-radar" viewBox="0 0 270 245" role="img" aria-label="6-axis Socratic evaluation radar"></svg>
+          <div id="theater-metrics"></div>
+        </div>
+        <div id="theater-content" class="theater-content"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04: BENCHMARK SCALE & EVIDENCE -->
+  <section id="volume" data-reveal>
+    <span class="tag">04 / Benchmark against literature</span>
+    <h2>From published papers to a benchmark reference space</h2>
+    <div class="card comp-card">
+      <div class="comp-head">
+        <strong>Task composition</strong>
+        <span>96 Single + 56 Dual + 51 Triple = 203 Tasks · 10,224 Unique DOIs</span>
+      </div>
+      <div class="comp-bar" role="img" aria-label="96 single-dataset, 56 dual-dataset, and 51 triple-dataset tasks">
+        <div class="comp-seg s1" title="Single-dataset tasks: 96 (47.3%)">96 · 47.3%</div>
+        <div class="comp-seg s2" title="Dual-dataset tasks: 56 (27.6%)">56 · 27.6%</div>
+        <div class="comp-seg s3" title="Triple-dataset tasks: 51 (25.1%)">51 · 25.1%</div>
+      </div>
+      <div class="comp-legend">
+        <span><i style="background:var(--ucas)"></i>Single-Dataset Tasks (96)</span>
+        <span><i style="background:var(--teal)"></i>Dual-Dataset Tasks (56)</span>
+        <span><i style="background:#3B82F6"></i>Triple-Dataset Tasks (51)</span>
+      </div>
+    </div>
+
+    <div style="margin:1.5rem 0 0.75rem;display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:0.5rem;">
+      <h3 style="margin:0;">Benchmark Workflow</h3>
+      <span class="tag">Graph-Based Evaluation</span>
+    </div>
+    <p class="sub-lead" style="margin-bottom:1rem;">For each dataset combination, published studies establish a reference space. We compare hypotheses generated from the input data with up to 15 eligible reference instances per hypothesis. The graph connects 7,237 products through 6,864 product relations and records 10,353 verified data uses.</p>
+    <div class="benchmark-stage" id="benchmark-flow">
+      <svg id="benchmark-svg" viewBox="0 0 920 370" role="img" aria-labelledby="benchmark-update"></svg>
+      <div class="benchmark-controls">
+        <button class="btn primary" id="benchmark-play" type="button">Pause</button>
+        <button class="btn" id="benchmark-replay" type="button">↻ Replay</button>
+        <div class="benchmark-chapters" aria-label="Benchmark construction and evaluation stages">
+          <button type="button" data-bench-step="0">1. Collect reference papers</button>
+          <button type="button" data-bench-step="1">2. Extract the evidence graph</button>
+          <button type="button" data-bench-step="2">3. Expand &amp; screen nodes</button>
+          <button type="button" data-bench-step="3">4. Compare hypotheses</button>
+        </div>
+      </div>
+      <p id="benchmark-update" aria-live="polite"></p>
+      <p class="benchmark-caption">Benchmark construction &amp; evaluation replay · reference space includes 203 tasks and 10,224 deduplicated DOIs.</p>
+    </div>
+  </section>
+
+  <section id="evaluation-results" data-reveal>
+    <span class="tag">05 / Experimental results</span>
+<h2>How do the systems compare?</h2>
+<div class="rnav"><a href="#cap">Capability</a><a href="#joint">Benchmark</a><a href="#abl">Ablation</a></div>
+<article class="res" id="cap"><h3>Hypothesis quality across 100 tasks</h3>
+<p>Eight systems started with the same single datasets. DataHypGen led in logical coherence, data grounding, reproducibility readiness and Overall.</p>
+<div id="rankings"></div>
+<details class="matrix"><summary>Capability scores · seven dimensions and Overall</summary><div tabindex="0"><table><thead><tr><th>System</th><th title="Originality of the question or association">Novelty</th><th title="Consistency of the question, mechanism and predictions">Logical coherence</th><th title="Support from the supplied observations">Data grounding</th><th title="Practical feasibility of the analysis">Realizability</th><th title="Contribution to scientific understanding">Significance</th><th title="Controls and tests of competing explanations">Validation design quality</th><th title="Specification of inputs and procedures">Reproducibility readiness</th><th title="Weighted capability score">Overall</th></tr></thead><tbody><tr><th scope="row">RAG–LLM</th><td class="">65.3</td><td class="">70.0</td><td class="">59.8</td><td class="best">82.0</td><td class="">73.0</td><td class="">49.4</td><td class="">51.9</td><td class="">65.7</td></tr><tr><th scope="row">Agent Scientific Skills</th><td class="">69.7</td><td class="">72.3</td><td class="">60.8</td><td class="">79.6</td><td class="">73.1</td><td class="">49.2</td><td class="">49.8</td><td class="">66.6</td></tr><tr><th scope="row">AutoResearchClaw</th><td class="best">87.8</td><td class="">67.6</td><td class="">38.6</td><td class="">70.8</td><td class="best">75.7</td><td class="">45.6</td><td class="">27.2</td><td class="">61.9</td></tr><tr><th scope="row">DeepScientist</th><td class="">67.9</td><td class="">64.2</td><td class="">65.6</td><td class="">74.1</td><td class="">62.7</td><td class="best">59.8</td><td class="">50.7</td><td class="">64.8</td></tr><tr><th scope="row">OmniScientist</th><td class="">73.4</td><td class="">64.6</td><td class="">57.2</td><td class="">73.4</td><td class="">63.9</td><td class="">53.1</td><td class="">39.5</td><td class="">62.9</td></tr><tr><th scope="row">IdeaAgent</th><td class="">83.0</td><td class="">62.6</td><td class="">53.9</td><td class="">66.9</td><td class="">72.6</td><td class="">56.0</td><td class="">34.0</td><td class="">63.3</td></tr><tr><th scope="row">Denario</th><td class="">80.9</td><td class="">60.0</td><td class="">54.2</td><td class="">65.6</td><td class="">74.5</td><td class="">50.4</td><td class="">42.2</td><td class="">62.6</td></tr><tr><th scope="row">DataHypGen</th><td class="">77.9</td><td class="best">73.0</td><td class="best">67.0</td><td class="">79.5</td><td class="">73.1</td><td class="">59.5</td><td class="best">58.9</td><td class="best">71.3</td></tr></tbody></table></div></details>
+<details class="matrix"><summary>How the scores are calculated</summary><p>For both task sets, we evaluated the same hypotheses three times and averaged the scores. The capability rubric uses anchored rating levels. Idea Quality weights novelty (25%), logical coherence (25%), data grounding (20%), realizability (20%) and significance (10%). Overall combines Idea Quality (80%), validation design quality (10%) and reproducibility readiness (10%).</p></details></article>
+<article class="res" id="joint"><h3>Three dimensions of open-ended discovery</h3>
+<p>Across 203 tasks, we ask how closely research directions align with published work, how deeply hypotheses explain observations and whether the necessary data are available. The three normalized means form the edges of a cuboid. A weak score on any axis limits its volume.</p>
+<div class="two"><div class="plot"><div class="tools"><b>Volume = A × D × R</b><button id="resetview">Reset view</button></div>
+<svg id="space" role="img" tabindex="0" aria-label="Rotate the three-dimensional benchmark with arrow keys or drag" viewBox="0 0 500 391"></svg>
+<small>Drag or use arrow keys to rotate. Select systems to compare.</small></div>
+<div class="plot"><div class="tools"><b>Volume ranking</b><small>203 tasks</small></div><div id="rank"></div></div></div>
+<div id="readout" aria-live="polite"></div>
+<p>DataHypGen comes within 0.004 of DeepScientist on alignment and 0.026 of IdeaAgent on depth. Combining these scores with resource feasibility of 0.790 gives the largest Volume. Each axis averages tasks with valid scores, so the task sets can differ across axes.</p>
+<details class="matrix"><summary>Benchmark scores · Relative is Volume divided by DataHypGen’s Volume</summary><div tabindex="0"><table><thead><tr><th>System</th><th>Alignment</th><th>Depth</th><th>Resource feasibility</th><th>Volume</th><th>Relative</th></tr></thead><tbody><tr><th scope="row">RAG–LLM</th><td class="">0.332</td><td class="">0.542</td><td class="">0.179</td><td class="">0.032</td><td class="">0.17</td></tr><tr><th scope="row">Agent Scientific Skills</th><td class="">0.330</td><td class="">0.511</td><td class="">0.124</td><td class="">0.021</td><td class="">0.11</td></tr><tr><th scope="row">AutoResearchClaw</th><td class="">0.260</td><td class="">0.430</td><td class="">0.170</td><td class="">0.019</td><td class="">0.10</td></tr><tr><th scope="row">DeepScientist</th><td class="best">0.419</td><td class="">0.565</td><td class="">0.627</td><td class="">0.148</td><td class="">0.77</td></tr><tr><th scope="row">OmniScientist</th><td class="">0.335</td><td class="">0.487</td><td class="">0.632</td><td class="">0.103</td><td class="">0.53</td></tr><tr><th scope="row">IdeaAgent</th><td class="">0.317</td><td class="best">0.614</td><td class="">0.713</td><td class="">0.139</td><td class="">0.72</td></tr><tr><th scope="row">Denario</th><td class="">0.367</td><td class="">0.570</td><td class="">0.608</td><td class="">0.127</td><td class="">0.66</td></tr><tr><th scope="row">EO-Agents</th><td class="">0.345</td><td class="">0.507</td><td class="">0.495</td><td class="">0.087</td><td class="">0.45</td></tr><tr><th scope="row">DataHypGen</th><td class="">0.415</td><td class="">0.588</td><td class="best">0.790</td><td class="best">0.193</td><td class="best">1.00</td></tr></tbody></table></div></details>
+</article><article class="res" id="abl"><h3>Which components matter most?</h3><p>Removing domain knowledge organization while retaining retrieved papers reduced Overall by 6.58 points. Removing both reduced it by 3.50. The contrast suggests that organizing literature around what the data can measure helps researchers identify questions the observations can support.</p>
+<div class="plot"><label>Change from the full system &nbsp; <select id="metric"><option value="7">Overall</option><option value="0">Novelty</option><option value="2">Data grounding</option></select></label><div id="drops"></div></div>
+<p>Removing the enriched profile leaves the input datasets and their descriptions available. The small change in Overall isolates the contribution of profile enrichment.</p></article>
+</section>
+  <section id="cases" data-reveal>
+    <span class="tag">06 / Empirical validation</span>
+    <h2>What can linked observations reveal?</h2>
+    <p class="sub-lead">We tested 20 hypotheses across four studies using published data and code. Two received full support and ten held under narrower conditions. These two examples show how DataHypGen identified a condition that changes fire risk and a predictor of debris flows.</p>
+    <article class="study">
+      <div>
+        <p class="topic">01 / Indonesia · ProbFire</p>
+        <h3>When does atmospheric drying matter most for fire activity?</h3>
+        <p>ProbFire uses seasonal weather forecasts to predict fire activity. DataHypGen paired potential evapotranspiration (PET), a measure of atmospheric demand for water, with soil moisture in peatland grid cells. It asked whether the same increase in PET carries greater risk when soils are dry.</p>
+        <p>Across 54 months with neutral El Niño–Southern Oscillation conditions, high fire activity occurred in <strong>13.3% of dry cell-months</strong> and <strong>3.2% of wetter ones</strong>.</p>
+        <p class="finding"><strong>Dry soils amplified the association.</strong> After accounting for location, month and weather, a one-standard-deviation increase in PET corresponded to a 1.54 percentage point increase in high-fire probability on dry soils and a 0.28 point decrease on wetter soils. The contrast persisted using the previous month’s soil moisture.</p>
+      </div>
+      <figure><a href="figures/fire-moisture.svg" target="_blank" rel="noopener" aria-label="Enlarge Indonesian fire maps in a new tab"><img width="224" height="229" style="height:auto" src="figures/fire-moisture.svg" alt="High fire activity was more frequent on drier soils in Sumatra and Borneo."></a>
+      <figcaption><strong>Monthly fire activity in peatland cells.</strong> Both maps show the share of months with more than ten MODIS fire detections. Each cell is classified relative to its own average soil moisture for that calendar month. Blank cells lack eligible observations.</figcaption></figure>
+    </article>
+    <article class="study">
+      <div>
+        <p class="topic">02 / Western US · Postfire debris flows</p>
+        <h3>Can moisture transport improve debris-flow predictions?</h3>
+        <p>The M1 model uses local rainfall and burned-basin characteristics to estimate debris-flow probability. DataHypGen proposed that the moisture feeding a storm could add information beyond its peak 15-minute rainfall.</p>
+        <p>We matched each storm to ERA5 estimates of integrated vapor transport (IVT). We refitted M1 with and without IVT and compared predictions on identical test records.</p>
+        <p class="finding"><strong>The largest gain came on unseen fires.</strong> Across 497 observations from 21 fires, adding IVT raised AUROC from <strong>0.5625 to 0.6484</strong>. On the regional test, the gain was smaller, from 0.6358 to 0.6404. The improvement over M1 depended on how the test data were separated.</p>
+      </div>
+      <figure><a href="figures/debris-ivt.svg" target="_blank" rel="noopener" aria-label="Enlarge ROC curves in a new tab"><img width="239" height="229" style="height:auto" src="figures/debris-ivt.svg" alt="ROC curves for refitted M1 and M1 with vapor transport on held-out fires and the regional test."></a>
+      <figcaption><strong>Debris-flow detection at different false alarm rates.</strong> Blue curves include IVT and red curves show refitted M1. The diagonal indicates chance. The upper panel pools predictions from holding out one fire at a time. The lower panel uses a fixed regional test set.</figcaption></figure>
+    </article>
+  </section>
+
+  <section id="evidence" data-reveal>
+    <span class="tag">07 / Research artifacts</span>
+    <h2>Research artifacts and reproducibility</h2><p class="sub-lead">Explore the code and benchmark, inspect recorded trajectories across six tasks, or open the empirical comparisons. The forest counts questions, revisions and selection records separately.</p><div class="v5-sources">
+      <span>Explore the research</span>
+      <a href="https://anonymous.4open.science/" target="_blank" rel="noopener">Code &amp; benchmark ↗</a>
+      <a href="media/DataHypGen-overview.mp4">Overview film · MP4</a><a href="#cases">Empirical figures</a><a href="#theater">Replay a trajectory</a>
+    </div>
+  </section>
+  </div>
+</main>
+
+<footer class="v5-footer">
+  <div class="v5-footer-inner">
+    <span class="footer-brand"><span class="brand-mark" aria-hidden="true">◈</span> DataHypGen</span>
+    <span class="footer-note">DataHypGen · Cross-dataset scientific ideation for Earth observation · 203 tasks · 10,224 reference DOIs</span>
+    <div class="footer-links">
+      <a href="#evidence">Research artifacts</a>
+      <a href="#overview-film">Film</a>
+      <a href="https://anonymous.4open.science/" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+/* SCROLL PROGRESS, STICKY HEADER, REVEAL & ANIMATED COUNTERS */
+(() => {
+  const bar = document.getElementById("scroll-progress");
+  const hdr = document.getElementById("site-header");
+  const onScroll = () => {
+    const h = document.documentElement.scrollHeight - innerHeight;
+    bar.style.width = h > 0 ? `${(scrollY / h) * 100}%` : "0%";
+    hdr.classList.toggle("scrolled", scrollY > 12);
+  };
+  addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reveals = document.querySelectorAll("[data-reveal]");
+  if (reduce) {
+    reveals.forEach(el => el.classList.add("revealed"));
+  } else {
+    const io = new IntersectionObserver(entries => {
+      entries.forEach(e => {
+        if (e.isIntersecting) {
+          e.target.classList.add("revealed");
+          io.unobserve(e.target);
+        }
+      });
+    }, { threshold: 0.08 });
+    reveals.forEach(el => io.observe(el));
+  }
+
+  const fmt = new Intl.NumberFormat("en-US");
+  const counters = document.querySelectorAll("[data-count]");
+  if (!reduce) {
+    const cio = new IntersectionObserver(entries => {
+      entries.forEach(e => {
+        if (!e.isIntersecting) return;
+        const el = e.target;
+        const target = Number(el.dataset.count);
+        cio.unobserve(el);
+        const t0 = performance.now();
+        const dur = 950;
+        const tick = now => {
+          const p = Math.min(1, (now - t0) / dur);
+          const ease = 1 - Math.pow(1 - p, 3);
+          el.textContent = fmt.format(Math.round(target * ease));
+          if (p < 1) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+    }, { threshold: 0.3 });
+    counters.forEach(el => cio.observe(el));
+  }
+})();
+
+/* NATIVE INTERACTIVE CHARTS FOR 500-IDEA COHORT */
+(function initNativeCharts() {
+  const vers = [
+    { v: 'V₀', c: 81, p: '16.2%', init: true, note: '81 seeds retained. Six met FV ≥ 0.625 with both F and V ≥ 0.75 before questioning.' },
+    { v: 'V₁', c: 107, p: '21.4%', init: false, note: '107 first revisions selected, the largest group.' },
+    { v: 'V₂', c: 104, p: '20.8%', init: false, note: '104 second revisions selected.' },
+    { v: 'V₃', c: 90, p: '18.0%', init: false, note: '90 third revisions selected.' },
+    { v: 'V₄', c: 83, p: '16.6%', init: false, note: '83 fourth revisions selected.' },
+    { v: 'V₅', c: 35, p: '7.0%', init: false, note: '35 fifth revisions selected at the five-round limit.' }
+  ];
+  let selV = 1;
+  const svgBar = document.getElementById('native-ver-svg');
+
+  function renderVerChart() {
+    const padL = 42, padB = 38, padT = 24, w = 520, h = 225;
+    const plotW = w - padL - 16, plotH = h - padT - padB;
+    const maxVal = 120;
+    let out = '';
+    [0, 40, 80, 120].forEach(tick => {
+      const y = padT + plotH - (tick / maxVal) * plotH;
+      out += `<line x1="${padL}" y1="${y}" x2="${w-12}" y2="${y}" stroke="#E2E8F0" stroke-dasharray="3,3"/>
+              <text x="${padL-8}" y="${y+4}" text-anchor="end" fill="#64748B" font-family="JetBrains Mono" font-size="10">${tick}</text>`;
+    });
+    const colW = plotW / vers.length;
+    vers.forEach((d, i) => {
+      const bw = 44;
+      const cx = padL + colW * i + colW / 2;
+      const bh = (d.c / maxVal) * plotH;
+      const y = padT + plotH - bh;
+      const active = i === selV;
+      const fill = active ? '#0D9488' : (d.init ? '#64748B' : '#1B4965');
+      out += `<g style="cursor:pointer" onclick="window._setVer(${i})">
+        <rect x="${cx - bw/2}" y="${y}" width="${bw}" height="${bh}" rx="6" fill="${fill}" opacity="${active ? 1 : 0.88}"/>`;
+      if (d.init) {
+        const th = (6 / maxVal) * plotH;
+        out += `<rect x="${cx - bw/2}" y="${y}" width="${bw}" height="${Math.max(th, 5)}" rx="3" fill="#5EEAD4"/>`;
+      }
+      out += `<text x="${cx}" y="${y - 6}" text-anchor="middle" fill="${active ? '#0D9488' : '#0B192C'}" font-family="JetBrains Mono" font-size="11" font-weight="700">${d.c}</text>
+        <text x="${cx}" y="${padT + plotH + 16}" text-anchor="middle" fill="#0B192C" font-family="JetBrains Mono" font-size="11" font-weight="700">${d.v}</text>
+        <text x="${cx}" y="${padT + plotH + 29}" text-anchor="middle" fill="#64748B" font-family="JetBrains Mono" font-size="9.5">${d.p}</text>
+      </g>`;
+    });
+    svgBar.innerHTML = out;
+    document.getElementById('ver-note').textContent = vers[selV].note;
+  }
+  window._setVer = (i) => { selV = i; renderVerChart(); };
+  renderVerChart();
+
+})();
+
+</script>
+<script src="pipeline_flow.js"></script>
+<script src="benchmark_flow.js"></script>
+
+<script src="site_v5.js"></script>
+<script src="results.js"></script></body>
+</html>
