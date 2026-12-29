@@ -5,6 +5,8 @@
   const inspector = get("forest-inspector");
   const focus = get("forest-focus");
   const play = get("forest-play");
+  const forestEl = get("forest");
+  const overview = get("forest-overview");
   const nodes = window.GLOBAL_EVOLUTION.nodes;
   const color = {selected:"#0d9488", filtered:"#e11d48", sleeping:"#94a3b8", unknown:"#64748b", unrecorded:"#8796a5"};
   const ns = "http://www.w3.org/2000/svg";
@@ -30,10 +32,12 @@
   let selected = 0, step = Infinity, timer, drag, motion, ideaFocus;
   let camera = {x:0,y:0,k:1};
   let bounds;
+  let intro = true;
+  const clearIntro = () => { intro = false; };
   const positioned = [];
   const hidden = node => node.kind === "dataset" && !datasetIds.has(node.id) || !get("forest-pruned").checked && ["filtered","sleeping"].includes(node.state);
   const active = node => node.depth <= step &&
-    (step === Infinity || !focus.value || node.depth <= 1 || node.dataset === Number(focus.value)) &&
+    (!focus.value || node.depth <= 1 || node.dataset === Number(focus.value)) &&
     (ideaFocus === undefined || node.depth <= nodes[ideaFocus].depth || node.ideaRoot === ideaFocus);
   const fmt = n => typeof n === "number" ? n.toFixed(3) : "Unavailable";
   const esc = value => String(value).replace(/[&<>"']/g, char => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[char]);
@@ -60,7 +64,10 @@
     selected = node.id;
     updateStageBar(node);
     scene.querySelector(".active")?.classList.remove("active");
-    scene.querySelector(`[data-node="${node.id}"]`)?.classList.add("active");
+    scene.querySelectorAll('.forest-node[tabindex="0"]').forEach(el => el.setAttribute("tabindex", "-1"));
+    const activeEl = scene.querySelector(`[data-node="${node.id}"]`);
+    activeEl?.classList.add("active");
+    activeEl?.setAttribute("tabindex", "0");
     inspector.hidden = node.kind === "root";
     if (inspector.hidden) {
       inspector.replaceChildren();
@@ -165,7 +172,7 @@
         }));
       });
       const g = make("g",{class:`forest-node ${grow ? "forest-node-grow" : ""}${selected===node.id?" active":""}`,
-        transform:`translate(${node.x} ${node.y})`,opacity,"data-node":node.id,tabindex:"0",role:"button",
+        transform:`translate(${node.x} ${node.y})`,opacity,"data-node":node.id,tabindex:selected===node.id?"0":"-1",role:"button",
         style:`--split-delay:${delay}ms;--node-ink:${tint}`,"aria-label":node.label});
       const prefix = {selected:"★ ",sleeping:"◌ ",filtered:"× "}[node.state] ?? "";
       const label = prefix+(node.label.length>30?node.label.slice(0,29)+"…":node.label);
@@ -184,6 +191,27 @@
     scene.append(dots);
     update();
   };
+  svg.addEventListener("keydown", event => {
+    const directions = {ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowDown:[0,1],ArrowUp:[0,-1]};
+    const dir = directions[event.key];
+    if (!dir || !event.target.closest(".forest-node")) return;
+    const current = nodes[selected];
+    if (!current) return;
+    const [dx,dy] = dir;
+    const candidates = positioned.filter(node => node.id !== selected && active(node)
+      && node.dataset === current.dataset
+      && (dx ? (node.x - current.x) * dx > 0 : (node.y - current.y) * dy > 0));
+    candidates.sort((a,b) => {
+      const primary = dx ? Math.abs(a.x-current.x)-Math.abs(b.x-current.x) : Math.abs(a.y-current.y)-Math.abs(b.y-current.y);
+      return primary || Math.abs(a.y-current.y)-Math.abs(b.y-current.y);
+    });
+    const next = candidates[0];
+    if (!next) return;
+    event.preventDefault();
+    inspect(next);
+    scene.querySelector(`[data-node="${next.id}"]`)?.focus({ preventScroll: true });
+  });
+
   const frame = (smooth = false) => {
     cancelAnimationFrame(motion);
     const visible = positioned.filter(active);
@@ -205,6 +233,7 @@
     motion=requestAnimationFrame(animate);
   };
   const zoom = (x,y,factor) => {
+    clearIntro();
     cancelAnimationFrame(motion);
     const k=Math.max(.008,Math.min(4,camera.k*factor)), ratio=k/camera.k;
     camera={k,x:x-(x-camera.x)*ratio,y:y-(y-camera.y)*ratio};
@@ -219,6 +248,7 @@
   },{passive:false});
   svg.addEventListener("pointerdown",event => {
     if (event.button!==0) return;
+    clearIntro();
     cancelAnimationFrame(motion);
     drag={x:event.clientX,y:event.clientY,left:camera.x,top:camera.y,moved:false};
   });
@@ -233,6 +263,7 @@
   window.addEventListener("pointerup",()=>setTimeout(()=>{drag=null;},0));
   svg.addEventListener("pointercancel",()=>{drag=null;});
   map.addEventListener("click",event=>{
+    clearIntro();
     cancelAnimationFrame(motion);
     const g=mapGeometry();
     camera.x=svg.clientWidth/2-(event.offsetX-g.x)*camera.k/g.k;
@@ -241,6 +272,8 @@
   });
   const stop = () => { clearInterval(timer); timer=undefined; play.textContent="▶ Play Split Animation"; };
   play.addEventListener("click",()=>{
+    clearIntro();
+    hideOverview();
     if (timer!==undefined) { stop(); return; }
     const preferred = Array.from(datasetIds).find(id => /probfire/i.test(nodes[id].label));
     if (step===Infinity || play.dataset.done==="true") {
@@ -300,15 +333,75 @@
       }
     },1250);
   });
-  get("forest-reset").addEventListener("click",()=>{ stop(); ideaFocus=undefined; step=Infinity; focus.value=""; paint(); inspect(nodes[0]); frame(true); });
-  focus.addEventListener("change",()=>{ stop(); ideaFocus=undefined; step=Infinity; paint(); inspect(nodes[Number(focus.value)]); frame(true); });
-  get("forest-pruned").addEventListener("change",()=>{layout(); if(hidden(nodes[selected])) inspect(nodes[0]); paint(); frame();});
+  get("forest-reset").addEventListener("click",()=>{ clearIntro(); stop(); ideaFocus=undefined; step=Infinity; focus.value=""; buildOverview(); showOverview(); });
+  focus.addEventListener("change",()=>{ clearIntro(); stop(); ideaFocus=undefined; step=Infinity; if(!focus.value){ buildOverview(); showOverview(); return; } hideOverview(); paint(); inspect(nodes[Number(focus.value)]); syncScope(); introView(); });
+  get("forest-pruned").addEventListener("change",()=>{ clearIntro(); layout(); buildOverview(); if(forestEl.classList.contains("forest--overview")){ showOverview(); return; } if(hidden(nodes[selected])) inspect(nodes[0]); paint(); frame();});
   get("forest-full").addEventListener("click",async ()=>{
     if(document.fullscreenElement) await document.exitFullscreen();
     else await get("forest").requestFullscreen();
   });
+  const featured = [...datasetIds].find(id => /probfire/i.test(nodes[id].label)) ?? [...datasetIds][0];
+  const scope = get("forest-scope");
+  const syncScope = () => {
+    const chosen = focus.value ? nodes[Number(focus.value)] : null;
+    scope.textContent = chosen
+      ? `Focused on ${chosen.label} · use Full overview to return to all tasks`
+      : `Showing ${datasetIds.size} task trees · select one to explore its 1,743-node lineage`;
+  };
+  const buildOverview = () => {
+    if (!overview) return;
+    overview.replaceChildren();
+    [...datasetIds].forEach((id, index) => {
+      const task = nodes[id];
+      const members = nodes.filter(node => node.dataset === id);
+      const maxDepth = members.reduce((max, node) => {
+        let d = 0, p = node;
+        while (p.parent !== null && nodes[p.parent]) { d++; p = nodes[p.parent]; }
+        return Math.max(max, d);
+      }, 0);
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "forest-ov-card";
+      card.innerHTML = `<span class="fo-kicker">Task ${String(index + 1).padStart(2,"0")} · ${members.length} nodes · ${maxDepth} levels</span><strong></strong><span class="fo-go">Explore lineage →</span>`;
+      card.querySelector("strong").textContent = task.label;
+      card.setAttribute("aria-label", `Explore the recorded lineage for ${task.label}`);
+      card.addEventListener("click", () => {
+        focus.value = String(id);
+        focus.dispatchEvent(new Event("change", { bubbles: true }));
+        requestAnimationFrame(() => scene.querySelector(".forest-node")?.focus({ preventScroll: true }));
+      });
+      overview.append(card);
+    });
+  };
+  const hideOverview = () => forestEl.classList.remove("forest--overview");
+  const showOverview = () => {
+    forestEl.classList.add("forest--overview");
+    inspect(nodes[0]);
+    syncScope();
+  };
+  const introView = () => {
+    if (forestEl.classList.contains("forest--overview")) return false;
+    const id = Number(focus.value);
+    if (!id || !svg.clientWidth) return false;
+    const n = nodes[id], k = Math.min(.85, Math.max(.55, svg.clientWidth / 1500));
+    camera = {k, x: Math.min(svg.clientWidth * .28, 260) - n.x * k, y: svg.clientHeight / 2 - n.y * k};
+    update();
+    return true;
+  };
   layout();
-  paint();
-  inspect(nodes[0]);
-  new ResizeObserver(()=>frame()).observe(svg);
+  buildOverview();
+  if (overview) {
+    focus.value = "";
+    showOverview();
+  } else if (featured) {
+    focus.value = String(featured);
+    paint();
+    inspect(nodes[featured]);
+    syncScope();
+    if (!introView()) requestAnimationFrame(introView);
+  } else {
+    paint();
+    inspect(nodes[0]);
+  }
+  new ResizeObserver(()=>{ if (forestEl.classList.contains("forest--overview")) return; if (intro) introView(); else frame(); }).observe(svg);
 })();

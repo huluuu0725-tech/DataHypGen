@@ -21,7 +21,7 @@
   ];
   const edges = [[0,1],[0,2],[0,3],[0,4],[0,5],[0,6],[1,7],[2,8],[2,9],[3,10],[4,11],[4,6],[1,5]];
   const visits = [0,1,2,4];
-  const captions = ["Variable relationship","Method signature","Control contrast"];
+  const captions = ["Product identity","Observation equivalence","Eligible references"];
   const clamp = n => Math.max(0,Math.min(1,n));
   const lerp = (a,b,p) => a+(b-a)*p;
   const label = (x,y,text,size=14,extra="") => `<text x="${x}" y="${y}" font-size="${size}" ${extra}>${text}</text>`;
@@ -56,7 +56,7 @@
       }
       out+=`<path d="M682 250h156" stroke="${blue}" stroke-width="3"/>`+stack(734,210,Math.max(2,Math.round(p*19)))+label(701,275,"Stacked reports",13);
       const n=new Intl.NumberFormat("en-US");
-      return out+label(407,322,`${n.format(Math.round(clamp(p/.9)*39511))} Papers Reviewed · ${n.format(Math.round(clamp(p/.9)*10224))} Unique DOIs`,16,'font-weight="700" class="bench-mono"');
+      return out+label(407,322,`${n.format(Math.round(clamp(p/.9)*10224))} Unique DOIs`,16,'font-weight="700" class="bench-mono"');
     },
     p => {
       let out=header(2,"Metadata extraction → knowledge graph")+stack(95,230,17)+scholar(71,280)+network(p);
@@ -77,11 +77,16 @@
       return out;
     },
     p => {
-      const t=clamp(p*4), from=coords(4);
-      let out=header(4,"Idea generation & reference comparison")+network(1,visits)+scholar(lerp(from[0],789,t),lerp(from[1],293,t)-65*Math.sin(Math.PI*t));
-      [1,2,4].forEach((i,j)=>{if(p>.22) out+=wire(coords(i),[736,156+j*30],clamp((p-.22)*5),teal,true);});
-      if(p>.18) out+=at(705,101,`<rect width="194" height="132" rx="8" fill="#fff" stroke="${teal}" stroke-width="2"/>${label(11,25,"DataHypGen Generated Idea",12,'font-weight="700"')}${["Direction Match ✓","Analytical Depth ↑","Novelty Contrast ↔"].map((v,i)=>p>.32+i*.12?label(11,51+i*25,v,13):"").join("")}`);
-      if(p>.74) out+=at(711,313,`<rect width="182" height="32" rx="16" fill="#d4eee6"/>${label(91,21,"Benchmark Verified",13,'text-anchor="middle" font-weight="700"')}`);
+      let out=header(4,"Independent generation and reference construction");
+      const box=(x,y,t,col,w=196)=>at(x,y,'<rect width="'+w+'" height="52" rx="11" fill="white" stroke="'+col+'" stroke-width="2"/>'+label(w/2,31,t,15,'text-anchor="middle" font-weight="600"'));
+      out+=box(15,157,"Input datasets",blue,150);
+      for(let i=0;i<2;i++){
+        let y=88+i*139,c=i?blue:teal;
+        out+=wire([165,183],[221,y+26],clamp(p*4),c,true)+wire([417,y+26],[458,y+26],clamp(p*4-1),c,true)+wire([654,y+26],[705,183],clamp(p*4-2),c,true);
+        if(p>.12)out+=box(221,y,i?"Published studies":"DataHypGen",c);
+        if(p>.36)out+=box(458,y,i?"Reference graph":"Hypotheses",c);
+      }
+      if(p>.62)out+=at(705,105,'<rect width="200" height="156" rx="12" fill="#ebf6ee" stroke="'+teal+'"/>'+["Joint evaluation","Direction Alignment","Ideation Depth","Resource Feasibility"].map((t,i)=>label(100,30+i*33,t,15,'text-anchor="middle" font-weight="600"')).join(""));
       return out;
     }
   ];

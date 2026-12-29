@@ -10,10 +10,10 @@
   const blue = "#1b4965", teal = "#0d9488", green = "#65a30d", orange = "#f97316", slate = "#64748b";
   const duration = [5200, 5600, 6000, 6200];
   const subtitles = [
-    "Stage 1 · Scan raw datasets into a clean, structured Dataset Profiling (variables, scope & anomalies)",
-    "Stage 2 · Driven by the Dataset Profiling, cluster papers into 3 hubs (Methods, Signals, Gaps) to generate 5 Ideas",
-    "Stage 3 · Socratic dual-tree optimization: Dataset → 5 Ideas → Feasibility & Value branches → 3 dimensions each",
-    "Stage 4 · Draft proposals for the 5 mature hypotheses and send via conveyor belt for ResourceCheck verification"
+    "Stage 1 · Scan raw datasets into a clean, structured Dataset Portrait (variables, scope & anomalies)",
+    "Stage 2 · Driven by the Dataset Portrait, cluster papers into datasets, applications and methods to guide five lines of inquiry",
+    "Stage 3 · Socratic dual-tree optimization: Dataset → Seeds → Feasibility & Value branches → 3 dimensions each",
+    "Stage 4 · Draft proposals for the 5 mature hypotheses and send via conveyor belt for ResourceCheck access check"
   ];
 
   const clamp = n => Math.max(0, Math.min(1, n));
@@ -60,9 +60,9 @@
   `);
 
   const scenes = [
-    // 01: Visual Dataset Profiling
+    // 01: Visual Dataset Profiling -> Portrait
     p => {
-      let out = header(1, "Dataset Profiling");
+      let out = header(1, "Dataset Portrait");
 
       // Left: Raw multi-layer dataset icon (map grid + table + wave)
       out += at(105, 128, `
@@ -94,7 +94,7 @@
         }
       });
 
-      // Right: Clean Profiling Sheet (no wireframe wall of text!)
+      // Right: Clean Portrait Sheet (no wireframe wall of text!)
       const outP = clamp((p - 0.35) * 2.2);
       tokens.forEach(([, ty, , col]) => {
         out += wire([538, ty], [655, 182], outP, col, outP > 0.3);
@@ -108,20 +108,20 @@
           <path d="M56 28h54M56 40h38" stroke="${blue}" stroke-width="2.4" stroke-linecap="round"/>
           <path d="M18 72h92M18 92h74M18 112h84" stroke="#94a3b8" stroke-width="2.4" stroke-linecap="round"/>
           <rect x="18" y="126" width="60" height="8" rx="4" fill="${teal}" opacity="0.3"/>
-          ${label(64, 174, "Dataset Profiling", 12.5, `text-anchor="middle" font-weight="700" fill="${teal}"`)}
+          ${label(64, 174, "Dataset Portrait", 12.5, `text-anchor="middle" font-weight="700" fill="${teal}"`)}
         `, `opacity="${clamp((outP - 0.2) * 2)}"`);
         out += ring(726, 184, (p * 2.4) % 1, teal);
       }
-      return out + label(30, 340, "Raw multi-modal data → Scanned → Grounded Dataset Profiling", 12.5, 'class="bench-mono"');
+      return out + label(30, 340, "Raw multi-modal data → Scanned → Grounded Dataset Portrait", 12.5, 'class="bench-mono"');
     },
 
     // 02: Data-Driven Clustering -> 5 Candidate Ideas
     p => {
       let out = header(2, "Data-Driven Idea Generation");
 
-      // Left PRIMARY DRIVER: Dataset Profiling node
+      // Left PRIMARY DRIVER: Dataset Portrait node
       out += node(112, 188, 32, "Data", teal, teal, "#fff");
-      out += label(112, 238, "Dataset Profiling", 12, `text-anchor="middle" font-weight="700" fill="${teal}"`);
+      out += label(112, 238, "Dataset Portrait", 12, `text-anchor="middle" font-weight="700" fill="${teal}"`);
       out += label(112, 254, "(Primary Driver)", 10.5, 'text-anchor="middle" fill="#64748b"');
       out += ring(112, 188, (p * 2.2) % 1, teal);
 
@@ -136,8 +136,8 @@
       // Center: 3 Data-Anchored Cluster Hubs
       const clusters = [
         [385, 144, "M", "Methods", blue],
-        [385, 210, "S", "Signals", teal],
-        [385, 276, "G", "Gaps", orange]
+        [385, 210, "D", "Datasets", teal],
+        [385, 276, "A", "Applications", orange]
       ];
       const pData = clamp(p * 3);
       clusters.forEach(([cx, cy]) => {
@@ -173,15 +173,16 @@
             }
           });
           if (tp > 0.25) {
+            for(let j=-1;j<=1;j++) out+='<circle cx="608" cy="'+(iy+j*10)+'" r="3.8" fill="'+(j===0?teal:'#a9bbb8')+'"/>';
             out += node(692, iy, 19, `I${i + 1}`, teal, "#f0fdfa", teal);
-            out += label(720, iy + 4, `Candidate Idea ${i + 1}`, 11.5, 'font-weight="600" fill="#1b4965"');
+            out += label(720, iy + 4, ["Hidden states","Patterns","Relationships","Discrepancies","Impacts"][i], 11.5, 'font-weight="600" fill="#1b4965"');
           }
         });
       }
-      return out + label(30, 340, "Dataset Profiling drives 3 knowledge clusters (lit as context) → 5 Initial Ideas V₀", 12, 'class="bench-mono"');
+      return out + label(30, 340, "Screen candidates within each direction → retain one seed per surviving direction", 12, 'class="bench-mono"');
     },
 
-    // 03: Socratic Dual-Tree Optimization (Dataset -> 5 Ideas -> Dual Branches -> 3 Dimensions Each)
+    // 03: Socratic Dual-Tree Optimization (Dataset -> Seeds -> Dual Branches -> 3 Dimensions Each)
     p => {
       let out = header(3, "Socratic Optimization");
 
@@ -189,7 +190,7 @@
       out += node(76, 188, 26, "Dₐ", blue, "#f0f5f9", blue);
       out += label(76, 230, "Dataset", 11.5, 'text-anchor="middle" font-weight="700"');
 
-      // Layer 2: 5 Ideas
+      // Layer 2: Seeds
       const ideaYs = [84, 136, 188, 240, 292];
       const pIdeas = clamp(p * 4);
       ideaYs.forEach((iy, i) => {
@@ -228,12 +229,12 @@
       // Layer 4: 3 Dimensions under each branch (clean dots + labels, NO wireframe boxes!)
       const pDims = clamp((p - 0.45) * 3.6);
       const dims = [
-        [78, "Data Grounding", blue, 124],
-        [124, "Realizability", blue, 124],
-        [170, "Validation", blue, 124],
-        [208, "Novelty", teal, 252],
-        [252, "Coherence", teal, 252],
-        [296, "Significance", teal, 252]
+        [78, "Analysis coherence", blue, 124],
+        [124, "Mechanism soundness", blue, 124],
+        [170, "Claim defensibility", blue, 124],
+        [208, "Novelty frontier", teal, 252],
+        [252, "Discovery leverage", teal, 252],
+        [296, "Combination essentiality", teal, 252]
       ];
       if (pDims > 0.05) {
         dims.forEach(([dy, name, col, by], i) => {
@@ -246,20 +247,20 @@
         });
       }
 
-      // Layer 5: Converge into 5 Mature Hypotheses stack
+      // Layer 5: Converge into Selected Hypotheses stack
       const pEnd = clamp((p - 0.72) * 3.8);
       if (pEnd > 0.05) {
         dims.forEach(([dy, , col]) => {
-          out += curve([672, dy], [755, 188], pEnd, col, true);
+          out += curve([717, dy], [755, 188], pEnd, col, true);
         });
         if (pEnd > 0.35) {
           for (let i = 0; i < 5; i++) out += doc(768 + i * 3, 174 - i * 4, "#f0fdfa", teal);
-          out += label(788, 232, "5 Mature", 12, `text-anchor="middle" font-weight="700" fill="${teal}"`);
+          out += label(788, 232, "Selected", 12, `text-anchor="middle" font-weight="700" fill="${teal}"`);
           out += label(788, 247, "Hypotheses ✓", 11, `text-anchor="middle" font-weight="600" fill="${blue}"`);
           out += ring(784, 188, (p * 2.5) % 1, teal);
         }
       }
-      return out + label(30, 340, "Dataset → 5 Ideas → Dual Branches (Feasibility & Value) → 3 Dimensions Each", 12, 'class="bench-mono"');
+      return out + label(30, 340, "Dataset → Seeds → Dual Branches (Feasibility & Value) → 3 Dimensions Each", 12, 'class="bench-mono"');
     },
 
     // 04: Seated Scholar Drafting -> Conveyor Belt -> ResourceCheck Auditor + DB Cylinders
@@ -268,7 +269,7 @@
 
       // Stack of 5 mature hypotheses on desk
       for (let i = 0; i < 5; i++) out += doc(48 + i * 3, 214 - i * 4, "#f0fdfa", teal);
-      out += label(68, 272, "5 Mature", 11, `text-anchor="middle" font-weight="700" fill="${blue}"`);
+      out += label(68, 272, "Selected", 11, `text-anchor="middle" font-weight="700" fill="${blue}"`);
 
       // Seated scholar at computer desk
       out += at(122, 196, `
@@ -292,7 +293,7 @@
         ${[0, 1, 2, 3, 4, 5].map(i => `<circle cx="${24 + i * 54}" cy="11" r="6" fill="#fff" stroke="#64748b" stroke-width="1.5"/>`).join("")}
         ${[0, 1, 2, 3, 4].map(i => `<path d="M${((p * 260 + i * 64) % 290) + 14} 7l5 4-5 4" fill="none" stroke="${teal}" stroke-width="1.6" stroke-linecap="round"/>`).join("")}
       `);
-      out += label(422, 266, "Conveyor · Research Proposals", 11, 'text-anchor="middle" class="bench-mono"');
+      out += label(422, 266, "Data requirements", 11, 'text-anchor="middle" class="bench-mono"');
 
       // Moving proposal sheets
       for (let i = 0; i < 3; i++) {
@@ -314,11 +315,11 @@
       });
       out += at(802, 276, `
         <rect x="-72" y="-15" width="144" height="30" rx="15" fill="#d4eee6"/>
-        ${label(0, 5, "✓ Resource Verified", 12, `text-anchor="middle" font-weight="700" fill="${teal}"`)}
+        ${label(0, 5, "ResourceCheck · data access", 12, `text-anchor="middle" font-weight="700" fill="${teal}"`)}
       `);
       out += ring(679, 198, (p * 2.4) % 1, teal);
 
-      return out + label(30, 340, "5 Mature Hypotheses → Draft Proposals → Conveyor → ResourceCheck Verified", 12, 'class="bench-mono"');
+      return out + label(30, 340, "Selected Hypotheses → Draft Proposals → Verify data requirements", 12, 'class="bench-mono"');
     }
   ];
 
