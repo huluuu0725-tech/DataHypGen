@@ -2,7 +2,7 @@
 """Evaluate the ours ResourceCheck axis and Alignment/Depth independently.
 
 Run from the repository root through benchmark/run.py evaluate.
-ResourceCheck summarizes generation-owned results for internagent outputs.
+ResourceCheck summarizes generation-owned results for datahypgen outputs.
 Default resource configuration: config/debug_config.yaml.
 An explicit --resource-check-config selects a complete replacement configuration.
 Source outputs remain unchanged; configuration fingerprints control cache reuse.
@@ -540,7 +540,7 @@ async def _evaluate_rc_task(
     if boundary not in {"planned", "resource_check", "refinement_terminal"}:
         raise ValueError(f"不支持的 boundary={boundary!r}: {output_path}")
 
-    evaluator_owned = family != "internagent"
+    evaluator_owned = family != "datahypgen"
     stage = "evaluator_owned_resource_check" if evaluator_owned else "generation_owned_resource_check"
 
     if dry_run:

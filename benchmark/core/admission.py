@@ -38,7 +38,7 @@ def eligible_applications(output: dict) -> list[dict]:
     states = output.get("executed_states") or []
     if not family:
         raise ValueError("产物缺少 family，无法确认生成边界")
-    if family == "internagent":
+    if family == "datahypgen":
         if boundary != "refinement_terminal" or not {"resource_check", "plan_refinement"}.issubset(states):
             raise ValueError("ours 必须完成 ResourceCheck 和 refinement")
         if output.get("final_state") != "idea_evaluation" or "idea_evaluation" in states:

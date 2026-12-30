@@ -19,7 +19,7 @@ def system_outputs_root(benchmark_dir: Path, system_key: str) -> Path:
     2026-10-07 起每系统一层。此前 ours 直接铺在 ``system_outputs/`` 根下、基线用
     ``<system_key>_benchmark/``，两个 ``SYSTEM_ROOTS`` 常量各写一份因而漂移；本函数
     是唯一来源。注意目录名与产物 payload 里的 ``system`` 字段（仍为
-    ``<system_key>_benchmark`` / ``internagent_benchmark``）是有意不同的两套标识：
+    ``<system_key>_benchmark`` / ``datahypgen_benchmark``）是有意不同的两套标识：
     前者是布局，后者是实验身份。
     """
     if system_key not in SYSTEM_KEYS:

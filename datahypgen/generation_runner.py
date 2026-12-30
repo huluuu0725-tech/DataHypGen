@@ -644,7 +644,7 @@ def _requested_application_count(config: Dict[str, Any], family: str) -> int:
 
 
 def _validate_step_plan_resume_request(spec: SystemSpec, session_id: str) -> None:
-    if spec.family != "internagent":
+    if spec.family != "datahypgen":
         raise ValueError("--resume-step-plan-session is only supported for DataGenHyp systems")
     if spec.boundary not in {
         ExperimentBoundary.RESOURCE_CHECK,
@@ -663,7 +663,7 @@ def _validate_step_plan_resume_request(spec: SystemSpec, session_id: str) -> Non
 
 
 def _validate_resource_check_resume_request(spec: SystemSpec, session_id: str) -> None:
-    if spec.family != "internagent":
+    if spec.family != "datahypgen":
         raise ValueError("--resume-resource-check-session is only supported for DataGenHyp systems")
     if spec.boundary not in {
         ExperimentBoundary.RESOURCE_CHECK,
@@ -1137,8 +1137,8 @@ async def run_system(
     resume_step_plan_session: Optional[str] = None,
     resume_resource_check_session: Optional[str] = None,
 ) -> Dict[str, Any]:
-    if spec.family != "internagent":
-        raise ValueError("This runner supports only the internagent family")
+    if spec.family != "datahypgen":
+        raise ValueError("This runner supports only the datahypgen family")
     if resume_step_plan_session is not None and resume_resource_check_session is not None:
         raise ValueError(
             "--resume-step-plan-session cannot be combined with --resume-resource-check-session"

@@ -133,7 +133,7 @@ async def generate_benchmark_tasks(args, benchmark_root, selector, logger):
                 logger.info("Skipping existing admitted output: %s", target)
                 continue
             task_dir = grouped_task_dir(benchmark_root / "dataset/task_inputs", task_id)
-            spec = SystemSpec(name="internagent_benchmark", family="internagent", matrix="benchmark",
+            spec = SystemSpec(name="datahypgen_benchmark", family="datahypgen", matrix="benchmark",
                               boundary=ExperimentBoundary.REFINEMENT_TERMINAL, output_dir=output_dir, task_dir=task_dir)
             result = await run_system(spec, "benchmark_" + task_id.replace("/", "_"), args.config)
             eligible_applications(result)
