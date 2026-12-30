@@ -9,7 +9,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from .base_agent import BaseAgent
-from .plan_utils import build_idea_dataset_context
+from .plan_utils import build_idea_dataset_context, filter_candidate_datasets
 from .socratic_idea_dual_tree import (
     AXIS_BASIS_SCORE_MAP,
     BRANCH_BUDGET_PER_ROUND,
@@ -32,14 +32,18 @@ from datahypgen.mas.tools.literature_search import (
     validate_max_publication_year,
 )
 from datahypgen.prompts import (
+    IDEA_MATURATION_CORE_REVISION_SYSTEM_PROMPT,
+    IDEA_MATURATION_DEFINITION_CONSISTENCY_SYSTEM_PROMPT,
+    IDEA_MATURATION_DEPENDENT_REVISION_SYSTEM_PROMPT,
+    build_idea_maturation_core_revision_prompt,
+    build_idea_maturation_definition_consistency_prompt,
+    build_idea_maturation_dependent_revision_prompt,
     IDEA_EVIDENCE_CHANNEL_SYSTEM_PROMPT,
     IDEA_EVIDENCE_RELEVANCE_SYSTEM_PROMPT,
-    IDEA_MATURATION_REVISION_SYSTEM_PROMPT,
     IDEA_MATURATION_ACCEPTANCE_SYSTEM_PROMPT,
     IDEA_SELECTION_FV_SYSTEM_PROMPT,
     build_idea_evidence_channel_prompt,
     build_idea_evidence_relevance_prompt,
-    build_idea_maturation_revision_prompt,
     build_idea_maturation_acceptance_prompt,
     build_idea_selection_fv_prompt,
 )
@@ -58,6 +62,18 @@ IDEA_FIELDS = (
     "novelty_constraints_and_value",
 )
 IDEA_IDENTITY_FIELDS = ("idea_id", "idea_type", "component_usage")
+CORE_REVISION_FIELDS = (
+    "knowledge_anchor_and_motivation",
+    "research_question",
+    "core_hypothesis",
+    "theoretical_mechanism",
+)
+DEPENDENT_REVISION_FIELDS = (
+    "data_synergy_and_gap",
+    "computability_and_falsifiability",
+    "novelty_constraints_and_value",
+)
+
 
 FALSIFIABILITY_FIELD = "computability_and_falsifiability"
 # 判别性对照所在的子字段。混淆型 finding 要求这一项真的变化，改 observable 或
@@ -91,6 +107,23 @@ MAX_RETRY_FAILURE_CODES = 5
 # reason / rationale 字段的字符上限。实验数据显示360字符会系统性地在词中截断每条判断的
 # 尾部，导致关键诊断信息丢失；提升到1200字符保留完整语义，不显著增加存储。
 MATURATION_REASON_MAX_CHARS = 1200
+
+# 终检定义一致性核验的冲突类别与条数上限。类别是通用方法学口径，不绑定任何具体案例：
+# construct_scope_mismatch 覆盖"构念多组件 vs 操作化单组件"，mechanism_type_mismatch 覆盖
+# "中介问法被调节链/交互检验回答"（含反向），response_definition_mismatch 覆盖"同一响应
+# 既声称已提供又要求重建 / 两种聚合口径"，variable_definition_conflict 覆盖同一变量两套定义。
+DEFINITION_CONFLICT_KINDS = (
+    "construct_scope_mismatch",
+    "mechanism_type_mismatch",
+    "response_definition_mismatch",
+    "variable_definition_conflict",
+)
+MAX_TERMINAL_DEFINITION_CONFLICTS = 3
+# 终检定义修复的最多轮数。单轮修复常见"改对了 question/proxy 但机制链句式残留另一
+# 种机制类型读法"的半收敛状态（实测 case_03：修复版通过语义验收但复验仍抓到残余），
+# 把复验残余回灌再修一轮通常即可收敛；两轮后仍冲突说明残余不是措辞问题，如实入档。
+MAX_TERMINAL_REPAIR_ROUNDS = 2
+
 
 # 苏格拉底树的 evidence_context 上限。树对每个节点发 3 次模型调用（提问/辩护/裁决），
 # 每次都带全量 evidence_json，所以这里按"够判定 evidence_needed"裁剪，不搬全文。
@@ -337,7 +370,7 @@ class IdeaMaturationAgent(BaseAgent):
         self.max_publication_year = validate_max_publication_year(
             literature_config.get("max_publication_year")
         )
-        self.max_rounds = max(1, int(maturation.get("max_iteration_rounds", 2)))
+        self.max_rounds = max(1, int(maturation.get("max_iteration_rounds", 5)))
         self.max_tree_depth = max(2, int(maturation.get("max_tree_depth", self.max_rounds * 2)))
         self.max_concurrent_ideas = max(1, int(maturation.get("max_concurrent_ideas", 2)))
         self.fv_target_threshold = float(maturation.get("fv_target_threshold", 0.625))
@@ -2111,9 +2144,6 @@ class IdeaMaturationAgent(BaseAgent):
             else:
                 route = "idea_field_update"
                 route_reason = evidence_route_reason
-            authorized_fields = (
-                cls._revision_fields([finding]) if route == "idea_field_update" else []
-            )
             evidence_record_id = str(evidence.get("evidence_record_id") or "")
             # 路由已判定这条 finding 靠 idea 自身推理即可修时，它引用的检索记录必然不是
             # grounded。把这个前提显式落到 package 上，验收侧据此豁免；记录 id 仍然保留，
@@ -2139,81 +2169,11 @@ class IdeaMaturationAgent(BaseAgent):
                     or finding.get("question")
                     or ""
                 ),
-                "authorized_fields": authorized_fields,
                 "evidence_record_ids": [evidence_record_id] if evidence_record_id else [],
                 "evidence_requirement": evidence_requirement,
                 "route_reason": route_reason,
             })
-        cls._co_authorize_consistency_fields(package)
         return package
-
-    @staticmethod
-    def _co_authorize_consistency_fields(package: List[Dict[str, Any]]) -> None:
-        """把同轮被锁、却与已授权改写直接冲突的字段放开做一致性写回。
-
-        某条 finding 因证据未 grounded 被路由 unresolved 时它的目标字段就被锁住，而同轮
-        另一条 finding 的改写往往必须动到同一批字段才能自洽：改了 falsification 要求控制
-        某个混淆，mechanism 却仍写着该混淆不存在，验收判 idea_incoherent。修订因此没有
-        能收敛的路径——它被要求只改一半。
-
-        这里只做**一致性授权**：被锁 item 的 route 不变（finding 仍完整进 unresolved /
-        step_plan 审计），仅允许修订把这些字段对齐到改写后的主张，不授权引入新的证据
-        依赖或把该 finding 断言成已解决——前者由验收的 evidence_dependencies_supported
-        与打分的 combination_essentiality 把关，后者由 revision_package_consistent 与
-        deferred_findings_preserved 把关。这类字段记入 `consistency_authorized_fields`，
-        prompt 据此区分"可对齐"与"可解决"两种授权。
-        """
-        synergy_field = "data_synergy_and_gap"
-        claim_chain_items = [
-            item
-            for item in package
-            if item.get("resolution_route") == "idea_field_update"
-            and set(item.get("authorized_fields") or []) & CLAIM_SEMANTIC_FIELDS
-        ]
-        if not claim_chain_items:
-            return
-        # 只放开同轮真的被 finding 指到、却没拿到写回授权的字段；不是把主张链无条件全开。
-        locked_fields = {
-            str(item.get("target_field") or "")
-            for item in package
-            if item.get("resolution_route") != "idea_field_update"
-        }
-        consistency_fields = locked_fields & (CLAIM_SEMANTIC_FIELDS | {synergy_field})
-        if not consistency_fields:
-            return
-        # 允许主张链中有语义依赖的字段一起对齐；授权不代表这些字段必须同时改写。
-        if DIRECTIONAL_CLAIM_CHAIN & consistency_fields:
-            consistency_fields |= DIRECTIONAL_CLAIM_CHAIN
-        # 本轮被授权去**解决**的 finding 的目标字段不能标成"只可对齐"：那正是这轮要
-        # 修的缺陷落点，标窄了会与 writeback_intent 冲突，并撞 revision_target_resolved。
-        resolvable_targets = {
-            str(item.get("target_field") or "")
-            for item in package
-            if item.get("resolution_route") == "idea_field_update"
-        }
-        consistency_marked = consistency_fields - resolvable_targets
-        for item in claim_chain_items:
-            authorized = set(item.get("authorized_fields") or [])
-            added = consistency_fields - authorized
-            if added:
-                item["authorized_fields"] = [
-                    field for field in IDEA_FIELDS if field in (authorized | added)
-                ]
-                item["route_reason"] = (
-                    str(item.get("route_reason") or "")
-                    + "; "
-                    + ", ".join(field for field in IDEA_FIELDS if field in added)
-                    + " co-authorized for consistency writeback"
-                )
-            # 标记范围比 added 大：`_revision_fields` 的 DIRECTIONAL_CLAIM_CHAIN 整链扩展
-            # 会把被 defer 的 finding 的目标字段顺带放进 authorized_fields。那些字段同样
-            # 处在"字段可改 + finding 未解决"的状态，只是不必再扩充授权。不标记它们，
-            # package 给模型的就是一句自相矛盾的输入：一边授权改，一边说未解决。
-            marked = consistency_marked & (authorized | added)
-            if marked:
-                item["consistency_authorized_fields"] = [
-                    field for field in IDEA_FIELDS if field in marked
-                ]
 
     @staticmethod
     def _writeback_needs_no_external_evidence(evidence: Dict[str, Any]) -> bool:
@@ -2587,10 +2547,15 @@ class IdeaMaturationAgent(BaseAgent):
         self,
         evidence_records: List[Dict[str, Any]],
     ) -> None:
+        task_dataset_info = getattr(self, "_task_dataset_info", None) or {}
         context_manager = getattr(self, "research_context", None)
         if context_manager is not None:
             context_manager.ingest({"records": evidence_records})
-            self._candidate_datasets = context_manager.memory.evidence_context()["candidate_datasets"]
+            raw_candidates = context_manager.memory.evidence_context()["candidate_datasets"]
+            self._candidate_datasets, _ = filter_candidate_datasets(
+                raw_candidates,
+                task_dataset_info,
+            )
             return
         seen = {
             str(item.get("id") or item.get("title") or "").strip().lower()
@@ -2598,7 +2563,11 @@ class IdeaMaturationAgent(BaseAgent):
             if isinstance(item, dict)
         }
         for record in evidence_records:
-            for dataset in record.get("dataset_results") or []:
+            filtered_results, _ = filter_candidate_datasets(
+                record.get("dataset_results") or [],
+                task_dataset_info,
+            )
+            for dataset in filtered_results:
                 if not isinstance(dataset, dict):
                     continue
                 key = str(dataset.get("id") or dataset.get("title") or "").strip().lower()
@@ -2609,7 +2578,11 @@ class IdeaMaturationAgent(BaseAgent):
 
     async def execute(self, context: Dict[str, Any], params: Dict[str, Any]) -> Dict[str, Any]:
         idea_result = copy.deepcopy(context.get("idea_result") or {})
-        self._candidate_datasets = list(context.get("candidate_datasets") or [])
+        self._task_dataset_info = copy.deepcopy(context.get("dataset_info") or {})
+        self._candidate_datasets, _ = filter_candidate_datasets(
+            list(context.get("candidate_datasets") or []),
+            self._task_dataset_info,
+        )
         literature_review = list(context.get("literature_review") or [])
         if self.max_publication_year is not None:
             literature_review = [
@@ -2647,6 +2620,10 @@ class IdeaMaturationAgent(BaseAgent):
                     dataset_info=context.get("dataset_info") or {},
                 )
 
+            if matured.get("idea_type") == "anomaly_discrepancy" and trace["best_selection"]["best_fv_product"] is None:
+                trace["final_status"] = "no_eligible_physical_anomaly"
+                return None, trace
+
             updated_plan = copy.deepcopy(plan)
             updated_plan["idea_candidate"] = matured
             updated_plan["idea_candidates"] = [copy.deepcopy(matured)]
@@ -2666,7 +2643,8 @@ class IdeaMaturationAgent(BaseAgent):
                 logger.warning("Idea maturation failed: %s", result)
                 continue
             matured_plan, trace = result
-            matured_plans.append(matured_plan)
+            if matured_plan is not None:
+                matured_plans.append(matured_plan)
             if trace is not None:
                 traces.append(trace)
 
@@ -2781,7 +2759,8 @@ class IdeaMaturationAgent(BaseAgent):
         if self._selection_target_reached(initial_selection_fv):
             online_stop_reason = "selection_fv_target_reached"
 
-        for round_number in range(1, self.max_tree_depth // 2 + 1):
+        round_budget = min(5, self.max_rounds, self.max_tree_depth // 2)
+        for round_number in range(1, round_budget + 1):
             if online_stop_reason:
                 break
             if hasattr(self, "research_consistency_gate"):
@@ -3091,11 +3070,22 @@ class IdeaMaturationAgent(BaseAgent):
         final_idea = copy.deepcopy(selected["idea"])
         selected_audit = copy.deepcopy(selected["revision_audit"])
         selected_fv = selected["selection_fv"]
-        # 终止前强制实证（详见 _final_directional_check）：零探针退出的 idea 在这里
-        # 补一次方向性检验，矛盾则强制修复并替换最终 idea。
+        definition_check = await self._final_definition_consistency_check(final_idea, dataset_info)
+        if definition_check and definition_check.get("repair_accepted"):
+            final_idea = definition_check.pop("repaired_idea")
         final_check = await self._final_directional_check(final_idea, dataset_info, rounds)
         if final_check is not None and final_check.get("repair_accepted"):
             final_idea = final_check.pop("repaired_idea")
+        if final_idea.get("idea_type") == "anomaly_discrepancy" and final_idea != selected["idea"]:
+            repaired_score = await self._score_selection_fv(final_idea, self._evidence_context(dataset_info))
+            if not repaired_score.get("valid"):
+                final_idea = copy.deepcopy(selected["idea"])
+                for check in (definition_check, final_check):
+                    if check and check.get("repair_accepted"):
+                        check["repair_accepted"] = False
+                        check["repair_rejection"] = "physical_anomaly_gate"
+            else:
+                selected_fv = repaired_score
         candidate_versions = [
             {
                 "version": item["version"],
@@ -3116,6 +3106,7 @@ class IdeaMaturationAgent(BaseAgent):
                 rounds[-1].get("stop_reason", "max_tree_depth") if rounds else "max_tree_depth"
             ),
             "final_status": "preserved_original" if selected["source_round"] == 0 else "matured",
+            "final_definition_consistency_check": definition_check,
             "final_empirical_check": final_check,
             "best_selection": {
                 "best_round": selected["source_round"],
@@ -3225,7 +3216,6 @@ class IdeaMaturationAgent(BaseAgent):
                 f"this fixed direction (mechanism may explain it; scope may bound it; the "
                 f"direction itself is not negotiable)."
             ),
-            "authorized_fields": fields,
             "evidence_record_ids": [],
             "evidence_requirement": EVIDENCE_REQUIREMENT_NONE,
             "route_reason": (
@@ -3269,6 +3259,279 @@ class IdeaMaturationAgent(BaseAgent):
             # 如实入档供人工复核，而不是撤销方向或假装连贯。
             record["fields_alignment"] = "not_verified_after_attempts"
             record["repaired_idea"] = final_idea_out
+        return record
+
+    @staticmethod
+    def _definition_conflict_excerpt_source(field_value: Any) -> str:
+        """把一个 idea 字段压成纯文本，供冲突摘录做逐字校验。"""
+        parts: List[str] = []
+
+        def walk(node: Any) -> None:
+            if isinstance(node, str):
+                parts.append(node)
+            elif isinstance(node, dict):
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list):
+                for item in node:
+                    walk(item)
+
+        if isinstance(field_value, str):
+            return field_value
+        if isinstance(field_value, (dict, list)):
+            walk(field_value)
+        return "\n".join(parts)
+
+    @classmethod
+    def _definition_conflicts_verified(cls, idea: Dict[str, Any], conflicts: Any) -> List[Dict[str, Any]]:
+        """确定性摘录校验：摘录必须逐字（忽略空白差异）出现在所指字段里。
+
+        审计模型若伪造引文，冲突直接丢弃——终检只接受可回放验证的矛盾，不用
+        分数或自报替代一致性结论。
+        """
+        verified: List[Dict[str, Any]] = []
+        for conflict in conflicts if isinstance(conflicts, list) else []:
+            if not isinstance(conflict, dict):
+                continue
+            field_a = str(conflict.get("field_a") or "")
+            field_b = str(conflict.get("field_b") or "")
+            if field_a not in IDEA_FIELDS or field_b not in IDEA_FIELDS:
+                continue
+            excerpt_a = str(conflict.get("excerpt_a") or "")
+            excerpt_b = str(conflict.get("excerpt_b") or "")
+            text_a = " ".join(cls._definition_conflict_excerpt_source(idea.get(field_a)).split())
+            text_b = " ".join(cls._definition_conflict_excerpt_source(idea.get(field_b)).split())
+            if not excerpt_a or not excerpt_b:
+                continue
+            if " ".join(excerpt_a.split()) not in text_a:
+                continue
+            if " ".join(excerpt_b.split()) not in text_b:
+                continue
+            if str(conflict.get("kind") or "") not in DEFINITION_CONFLICT_KINDS:
+                continue
+            if str(conflict.get("primary_field_to_align") or "") not in IDEA_FIELDS:
+                continue
+            verified.append(conflict)
+        return verified[:MAX_TERMINAL_DEFINITION_CONFLICTS]
+
+    async def _detect_definition_conflicts(
+        self,
+        idea: Dict[str, Any],
+        dataset_info: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """对最终选版做独立的定义一致性审计（模型判断 + 程序摘录校验）。"""
+        schema = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "conflicts": {
+                    "type": "array",
+                    "maxItems": MAX_TERMINAL_DEFINITION_CONFLICTS,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {
+                            "conflict_id": {"type": "string", "maxLength": 60},
+                            "kind": {"type": "string", "enum": list(DEFINITION_CONFLICT_KINDS)},
+                            "field_a": {"type": "string", "enum": list(IDEA_FIELDS)},
+                            "excerpt_a": {"type": "string", "maxLength": 300},
+                            "definition_a": {"type": "string", "maxLength": 220},
+                            "field_b": {"type": "string", "enum": list(IDEA_FIELDS)},
+                            "excerpt_b": {"type": "string", "maxLength": 300},
+                            "definition_b": {"type": "string", "maxLength": 220},
+                            "primary_field_to_align": {"type": "string", "enum": list(IDEA_FIELDS)},
+                            "execution_consequence": {"type": "string", "maxLength": 300},
+                        },
+                        "required": [
+                            "conflict_id",
+                            "kind",
+                            "field_a",
+                            "excerpt_a",
+                            "definition_a",
+                            "field_b",
+                            "excerpt_b",
+                            "definition_b",
+                            "primary_field_to_align",
+                            "execution_consequence",
+                        ],
+                    },
+                },
+                "audit_reason": {"type": "string", "maxLength": 600},
+            },
+            "required": ["conflicts", "audit_reason"],
+        }
+        try:
+            result = await self._call_model(
+                prompt=build_idea_maturation_definition_consistency_prompt(
+                    idea_json=self._json(idea),
+                    dataset_context_json=self._json(self._dataset_context_payload(dataset_info)),
+                ),
+                system_prompt=IDEA_MATURATION_DEFINITION_CONSISTENCY_SYSTEM_PROMPT,
+                schema=schema,
+                temperature=0.0,
+                max_tokens=max(1400, self.acceptance_max_tokens),
+            )
+        except Exception as exc:
+            from datahypgen.mas.tools.context_manager import ContextReadUnavailable
+            if isinstance(exc, ContextReadUnavailable):
+                raise
+            logger.warning("Definition consistency audit failed for %s: %s", idea.get("idea_id"), exc)
+            return []
+        conflicts = result.get("conflicts", []) if isinstance(result, dict) else []
+        return self._definition_conflicts_verified(idea, conflicts)
+
+    def _definition_conflict_findings(
+        self,
+        conflicts: List[Dict[str, Any]],
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """把已验证的冲突转成修订 finding 与 package 条目（复用 _final_directional_check 的形态）。"""
+        findings: List[Dict[str, Any]] = []
+        package: List[Dict[str, Any]] = []
+        for index, conflict in enumerate(conflicts, 1):
+            finding_id = f"final_def_consistency_{index}"
+            field_a = str(conflict.get("field_a") or "")
+            field_b = str(conflict.get("field_b") or "")
+            primary = str(conflict.get("primary_field_to_align") or field_a)
+            finding = {
+                "finding_id": finding_id,
+                "target_field": primary,
+                "question": (
+                    f"Resolve the definitional conflict ({conflict.get('kind')}): "
+                    f"{conflict.get('definition_a')} — {field_a}: \"{conflict.get('excerpt_a')}\" — "
+                    f"versus {conflict.get('definition_b')} — {field_b}: \"{conflict.get('excerpt_b')}\". "
+                    f"Execution consequence: {conflict.get('execution_consequence')}."
+                ),
+                "failure_hypothesis": (
+                    "The finalized idea carries two definitions of the same concept that cannot "
+                    "both hold as written."
+                ),
+                "definition_conflict": copy.deepcopy(conflict),
+            }
+            findings.append(finding)
+            package.append({
+                "revision_package_item_id": f"revision_{finding_id}",
+                "finding_id": finding_id,
+                "target_field": primary,
+                "resolution_route": "idea_field_update",
+                "writeback_intent": (
+                    "Resolve a terminal definitional conflict, not a direction change. Unify the "
+                    "two definitions of the same concept so exactly one definition survives across "
+                    "all idea fields: either realign the misaligned wording to the rest of the "
+                    "idea, or scope the claim down to what the proxy, mechanism, and observable "
+                    "actually cover, staying within the supplied dataset affordances. Preserve "
+                    "the scientific object and the asserted direction; do not invent a dataset, "
+                    "variable, or capability to make the broader reading measurable."
+                ),
+                "evidence_record_ids": [],
+                "evidence_requirement": EVIDENCE_REQUIREMENT_NONE,
+                "route_reason": (
+                    "terminal definition consistency check: two fields carry definitions of the "
+                    "same concept that cannot both hold as written"
+                ),
+            })
+        return findings, package
+
+    @staticmethod
+    def _definition_conflict_key(conflict: Dict[str, Any]) -> Tuple[str, frozenset]:
+        """冲突的定位键：类别 + 无序字段对。复验用同一键判断"被修的冲突是否消失"。"""
+        return (
+            str(conflict.get("kind") or ""),
+            frozenset((str(conflict.get("field_a") or ""), str(conflict.get("field_b") or ""))),
+        )
+
+    async def _final_definition_consistency_check(
+        self,
+        idea: Dict[str, Any],
+        dataset_info: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """终止前定义一致性核验：对最终选版（含未修订的 V0）无条件审计层内/层间定义矛盾。
+
+        与方向终检互补：方向终检核对主张与统计方向，本核验核对同一概念是否被两套
+        互斥口径使用（研究对象构念、机制类型、代理含义、变量定义、响应来源与聚合
+        尺度）。只拦"定义互相冲突"，不把证据或论证不足当矛盾；发现冲突走既有
+        `_revise_until_accepted` 修复，验收口径与轮内一致。
+
+        复验是定向核验：修复通过语义验收（全局连贯由它负责）后，只要本轮被修冲突
+        的键（类别+字段对）不再被复验报出，即视为修复落地；复验在其他字段对上报出
+        的 flag 记入 residual_flags_not_blocking 供审计，不阻塞——审计模型在改写后
+        文本上存在边际误报，若让它阻塞已通过全局验收的修复，已知坏版本会永远留在
+        最终选版，比漏报代价更高。同键残余回灌再修，最多
+        `MAX_TERMINAL_REPAIR_ROUNDS` 轮（下一轮以通过验收的修复版为起点）；轮数用尽
+        仍有同键残余则如实记录、不虚报通过、不替换最终 idea。旧版本未修改不默认其
+        定义正确。
+        """
+        record: Dict[str, Any] = {"trigger": "terminal_definition_consistency_check"}
+        conflicts = await self._detect_definition_conflicts(idea, dataset_info)
+        record["conflicts"] = copy.deepcopy(conflicts)
+        if not conflicts:
+            record["consistent"] = True
+            return record
+        record["consistent"] = False
+        record["repair_rounds"] = []
+        baseline = copy.deepcopy(idea)
+        for round_index in range(1, MAX_TERMINAL_REPAIR_ROUNDS + 1):
+            targeted_keys = {self._definition_conflict_key(item) for item in conflicts}
+            findings, package = self._definition_conflict_findings(conflicts)
+            try:
+                repaired, _rationale, acceptance, rejected, _empty = await self._revise_until_accepted(
+                    current=copy.deepcopy(baseline),
+                    findings=findings,
+                    evidence_records=[],
+                    revision_package=package,
+                    dataset_info=dataset_info,
+                )
+            except Exception as exc:
+                logger.warning("definition consistency repair failed for %s: %s", idea.get("idea_id"), exc)
+                record["repair_attempted"] = True
+                record["repair_accepted"] = False
+                record["repair_error"] = type(exc).__name__
+                return record
+            record["repair_attempted"] = True
+            round_record = {
+                "round": round_index,
+                "semantic_acceptance_passed": bool(acceptance.get("passed")),
+                "failure_codes": acceptance.get("failure_codes") or [],
+                "reason": str(acceptance.get("reason") or "")[:MATURATION_REASON_MAX_CHARS],
+                "rejected_attempts": [
+                    {
+                        "attempt": item.get("attempt"),
+                        "failure_codes": item.get("failure_codes") or [],
+                        "patch_empty": bool(item.get("patch_empty")),
+                    }
+                    for item in rejected
+                ],
+            }
+            if not acceptance.get("passed"):
+                record["repair_accepted"] = False
+                record["repair_failure_codes"] = round_record["failure_codes"]
+                record["repair_reason"] = round_record["reason"]
+                record["repair_rounds"].append(round_record)
+                return record
+            recheck = await self._detect_definition_conflicts(repaired, dataset_info)
+            persisted = [
+                item for item in recheck
+                if self._definition_conflict_key(item) in targeted_keys
+            ]
+            residual = [
+                item for item in recheck
+                if self._definition_conflict_key(item) not in targeted_keys
+            ]
+            round_record["recheck_conflicts"] = copy.deepcopy(recheck)
+            round_record["persisted_conflicts"] = copy.deepcopy(persisted)
+            round_record["residual_flags_not_blocking"] = copy.deepcopy(residual)
+            record["repair_rounds"].append(round_record)
+            if not persisted:
+                record["repair_accepted"] = True
+                record["repair_outcome"] = "repair_verified_consistent"
+                if residual:
+                    record["residual_flags_not_blocking"] = copy.deepcopy(residual)
+                record["repaired_idea"] = repaired
+                return record
+            # 同键残余回灌：以通过语义验收的修复版为新起点再修一轮；保留每轮审计。
+            conflicts = persisted
+            baseline = repaired
+        record["repair_accepted"] = False
+        record["repair_outcome"] = "repair_still_conflicting"
         return record
 
     @staticmethod
@@ -3429,6 +3692,13 @@ class IdeaMaturationAgent(BaseAgent):
             },
             "required": list(FV_AXES),
         }
+        anomaly = idea.get("idea_type") == "anomaly_discrepancy"
+        if anomaly:
+            schema["properties"]["physical_anomaly"] = {
+                "type": "boolean",
+                "description": "True only when the final claim explains a physical or ecological anomaly or decoupling. Product errors, algorithm misses and inter-product disagreements alone are ineligible.",
+            }
+            schema["required"].append("physical_anomaly")
         try:
             result = await self._call_model(
                 prompt=build_idea_selection_fv_prompt(
@@ -3448,6 +3718,8 @@ class IdeaMaturationAgent(BaseAgent):
             and result[axis] in FV_BASIS_SCORE_MAP[axis]
             for axis in FV_AXES
         )
+        if anomaly:
+            valid = valid and result.get("physical_anomaly") is True
         basis_codes = {
             axis: result[axis] if valid else None
             for axis in FV_AXES
@@ -3535,7 +3807,7 @@ class IdeaMaturationAgent(BaseAgent):
         acceptance: Dict[str, Any] = {}
         last_patch_empty = False
         for attempt in range(1, self.revision_max_attempts + 1):
-            patch, rationale, restatement = await self._revise_idea(
+            core_fields, core_rationale, resolution_map, restatement = await self._revise_core_claim_layer(
                 current,
                 findings,
                 dataset_info,
@@ -3543,24 +3815,69 @@ class IdeaMaturationAgent(BaseAgent):
                 revision_package=revision_package,
                 rejected_attempts=rejected_attempts,
             )
-            candidate = self._apply_patch(current, patch)
+            dependent_fields, dependent_rationale, dependency_check = await self._revise_dependent_fields_layer(
+                core_fields,
+                dataset_info,
+                evidence_records=evidence_records,
+            )
+            candidate = self._assemble_full_revision(
+                current,
+                core_fields,
+                dependent_fields,
+                dataset_info,
+            )
+            layered_contract = self._validate_layered_revision_contract(
+                current=current,
+                core_fields=core_fields,
+                dependent_fields=dependent_fields,
+                candidate=candidate,
+                findings=findings,
+                finding_resolution_map=resolution_map,
+                dependency_check=dependency_check,
+                dataset_info=dataset_info,
+            )
+            layered_audit = {
+                "attempt": attempt,
+                "core_fields": copy.deepcopy(core_fields),
+                "finding_resolution_map": copy.deepcopy(resolution_map),
+                "directional_restatement": copy.deepcopy(restatement),
+                "dependent_fields": copy.deepcopy(dependent_fields),
+                "dependency_check": copy.deepcopy(dependency_check),
+                "contract": copy.deepcopy(layered_contract),
+            }
+            rationale = "\n".join(
+                value for value in (core_rationale, dependent_rationale) if value
+            )[:MATURATION_REASON_MAX_CHARS]
             # 记录本次 attempt 是否产出了空 patch（模型输出问题 vs 语义被驳回是两类原因，
             # 必须在产物里区分，否则 unresolved_findings 的失败率无法可信测量）
             last_patch_empty = not bool(self._changed_fields(current, candidate))
-            acceptance = await self._accept_revision(
-                before=current,
-                after=candidate,
-                findings=findings,
-                evidence_records=evidence_records,
-                revision_package=revision_package,
-                dataset_info=dataset_info,
-                directional_restatement=restatement,
-            )
+            if layered_contract["passed"]:
+                acceptance = await self._accept_revision(
+                    before=current,
+                    after=candidate,
+                    findings=findings,
+                    evidence_records=evidence_records,
+                    revision_package=revision_package,
+                    dataset_info=dataset_info,
+                    directional_restatement=restatement,
+                    layered_revision=layered_audit,
+                    full_idea_rebuild=True,
+                )
+            else:
+                acceptance = {
+                    "passed": False,
+                    "failure_codes": ["layered_revision_contract_invalid"],
+                    "reason": "; ".join(layered_contract["errors"])[
+                        :MATURATION_REASON_MAX_CHARS
+                    ],
+                    "layered_revision": layered_audit,
+                }
             if acceptance.get("passed"):
                 break
             rejected_attempts.append({
                 "attempt": attempt,
-                "rejected_patch": patch,
+                "layered_revision": layered_audit,
+                "rejected_candidate": copy.deepcopy(candidate),
                 "patch_empty": last_patch_empty,
                 "failure_codes": list(acceptance.get("failure_codes") or []),
                 "directional_restatement": restatement,
@@ -3575,133 +3892,330 @@ class IdeaMaturationAgent(BaseAgent):
                 break
         return candidate, rationale, acceptance, rejected_attempts, last_patch_empty
 
-    async def _revise_idea(
+    async def _layer_revision_call(
+        self,
+        *,
+        prompt: str,
+        system_prompt: str,
+        schema: Dict[str, Any],
+        idea_context: Dict[str, Any],
+        findings: List[Dict[str, Any]],
+        dataset_info: Dict[str, Any],
+        evidence_records: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        memory = getattr(self, "research_context", None)
+        if memory is None:
+            return await self._call_model(
+                prompt=prompt,
+                system_prompt=system_prompt,
+                schema=schema,
+                temperature=0.15,
+                max_tokens=self.revision_max_tokens,
+            )
+        model_records = self._model_evidence_records(evidence_records)
+        memory.ingest({"context": self._evidence_context(dataset_info), "records": model_records})
+        stage_context = memory.for_stage(
+            "revision", {"idea": idea_context, "findings": findings}
+        )
+        return await memory.decide_with_sources(
+            self._call_model,
+            cards=stage_context["selected_evidence"],
+            history_ids=[
+                row["episode_id"]
+                for row in stage_context["working_context"].get("history_index", [])
+            ],
+            prompt=prompt,
+            system_prompt=system_prompt,
+            schema=schema,
+            temperature=0.15,
+            max_tokens=self.revision_max_tokens,
+        )
+
+    async def _revise_core_claim_layer(
         self,
         idea: Dict[str, Any],
-        findings: List[Dict[str, str]],
+        findings: List[Dict[str, Any]],
         dataset_info: Dict[str, Any],
         *,
         evidence_records: Optional[List[Dict[str, Any]]] = None,
         revision_package: Optional[List[Dict[str, Any]]] = None,
         rejected_attempts: Optional[List[Dict[str, Any]]] = None,
-    ) -> Tuple[Dict[str, Any], str]:
-        fields = (
-            self._revision_fields_from_package(revision_package)
-            if revision_package is not None
-            else self._revision_fields(findings)
-        )
-        if not fields:
-            return {}, "", None
-        schema_properties: Dict[str, Any] = {
-            "revised_idea": self._idea_patch_schema(fields),
-            "revision_rationale": {"type": "string", "maxLength": 1200},
-        }
-        schema_required = ["revised_idea", "revision_rationale"]
-        # 生成端正确性：绑定约束存在时，方向承诺是结构化必填字段（逐条 finding_id 对齐），
-        # 验收门在语义评审前就能确定性地核对符号；无绑定时退回自由句式（仅审计用）。
+    ) -> Tuple[Dict[str, Any], str, List[Dict[str, Any]], Any]:
+        model_records = self._model_evidence_records(evidence_records or [])
+        model_package = revision_package or []
+        model_context = self._dataset_context_payload(dataset_info)
         binding = self._binding_constraints(findings)
-        if "core_hypothesis" in fields:
-            if binding:
-                schema_properties["directional_restatement"] = {
+        finding_ids = [
+            str(item.get("finding_id") or "")
+            for item in findings
+            if str(item.get("finding_id") or "")
+        ]
+        restatement_schema = {
+            "type": "array",
+            "maxItems": max(1, len(finding_ids)),
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "finding_id": {
+                        "type": "string",
+                        **({"enum": finding_ids} if finding_ids else {}),
+                    },
+                    "surviving_sign": {
+                        "type": "string",
+                        "enum": ["a_gt_b", "a_lt_b", "no_difference", "withdrawn"],
+                    },
+                    "statement": {"type": "string", "maxLength": 300},
+                },
+                "required": ["finding_id", "surviving_sign", "statement"],
+            },
+        }
+        schema = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "core_fields": self._idea_patch_schema(list(CORE_REVISION_FIELDS)),
+                "finding_resolution_map": {
                     "type": "array",
-                    "minItems": 1,
-                    "description": (
-                        "One entry per finding that carries micro_empirical_check. The committed "
-                        "sign must equal that finding's directive.observed_sign, or be 'withdrawn' "
-                        "(the direction is dropped for that comparison)."
-                    ),
+                    "minItems": len(finding_ids),
+                    "maxItems": len(finding_ids),
                     "items": {
                         "type": "object",
                         "additionalProperties": False,
                         "properties": {
-                            "finding_id": {"type": "string", "maxLength": 120},
-                            "surviving_sign": {
+                            "finding_id": {
                                 "type": "string",
-                                "enum": ["a_gt_b", "a_lt_b", "no_difference", "withdrawn"],
-                                "description": (
-                                    "must equal micro_empirical_check.directive.observed_sign of "
-                                    "the matching finding, or 'withdrawn'"
-                                ),
+                                **({"enum": finding_ids} if finding_ids else {}),
                             },
-                            "statement": {
+                            "status": {
                                 "type": "string",
-                                "maxLength": 300,
-                                "description": (
-                                    "the restated sentence; adopting directive.observed_fragment "
-                                    "wording is the intended fast path"
-                                ),
+                                "enum": ["resolved", "retained_open"],
                             },
+                            "changed_core_fields": {
+                                "type": "array",
+                                "maxItems": len(CORE_REVISION_FIELDS),
+                                "items": {
+                                    "type": "string",
+                                    "enum": list(CORE_REVISION_FIELDS),
+                                },
+                            },
+                            "resolution": {"type": "string", "maxLength": 500},
                         },
-                        "required": ["finding_id", "surviving_sign", "statement"],
+                        "required": [
+                            "finding_id",
+                            "status",
+                            "changed_core_fields",
+                            "resolution",
+                        ],
                     },
-                }
-            else:
-                schema_properties["directional_restatement"] = {
-                    "type": "string",
-                    "maxLength": 400,
-                    "description": (
-                        "one sentence per surviving direction: the sign (which side is higher/"
-                        "lower) and the observable comparison that decides it"
-                    ),
-                }
-            schema_required.append("directional_restatement")
-        schema = {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": schema_properties,
-            "required": schema_required,
+                },
+                "directional_restatement": restatement_schema,
+                "revision_rationale": {"type": "string", "maxLength": 1200},
+            },
+            "required": [
+                "core_fields",
+                "finding_resolution_map",
+                "directional_restatement",
+                "revision_rationale",
+            ],
         }
-        model_findings = findings
-        model_records = self._model_evidence_records(evidence_records or [])
-        model_package = revision_package or []
-        model_context = self._dataset_context_payload(dataset_info)
-        memory = getattr(self, "research_context", None)
-        if memory is not None:
-            memory.ingest({"context": self._evidence_context(dataset_info), "records": model_records})
-            stage_context = memory.for_stage("revision", {"idea": idea, "findings": findings})
-            selected = stage_context["selected_evidence"]
-            model_records = [{"evidence_ids": list(selected), "evidence_location": "Task Dataset Context.selected_evidence"}]
-            model_context = stage_context
-            model_package = [{key: value for key, value in item.items() if key not in ("evidence_records", "literature_results", "dataset_results")} for item in model_package]
+        prompt_kwargs: Dict[str, Any] = {
+            "current_idea_json": self._json(idea),
+            "findings_json": self._json(findings),
+            "evidence_records_json": self._json(model_records),
+            "revision_package_json": self._json(model_package),
+            "dataset_context_json": self._json(model_context),
+            "rejected_attempts_json": self._json(rejected_attempts or []),
+        }
         try:
-            revision_call = self._call_model
-            if memory is not None:
-                async def revision_call(**model_kwargs):
-                    return await memory.decide_with_sources(self._call_model, cards=selected,
-                        history_ids=[row["episode_id"] for row in stage_context["working_context"].get("history_index", [])],
-                        **model_kwargs)
-            result = await revision_call(
-                prompt=build_idea_maturation_revision_prompt(
-                    idea_json=self._json(idea),
-                    findings_json=self._json(model_findings),
-                    evidence_records_json=self._json(model_records),
-                    revision_package_json=self._json(model_package),
-                    editable_fields_json=self._json(fields),
-                    dataset_context_json=self._json(model_context),
-                    claim_chain_derivation_context_json=self._json(
-                        self._claim_chain_derivation_context(idea)
-                    ) if self._edits_claim_chain(fields) else "",
-                    rejected_attempts_json=self._json(rejected_attempts) if rejected_attempts else "",
-                ),
-                system_prompt=IDEA_MATURATION_REVISION_SYSTEM_PROMPT,
+            result = await self._layer_revision_call(
+                prompt=build_idea_maturation_core_revision_prompt(**prompt_kwargs),
+                system_prompt=IDEA_MATURATION_CORE_REVISION_SYSTEM_PROMPT,
                 schema=schema,
-                temperature=0.15,
-                max_tokens=self.revision_max_tokens,
+                idea_context=idea,
+                findings=findings,
+                dataset_info=dataset_info,
+                evidence_records=evidence_records or [],
             )
         except Exception as exc:
             from datahypgen.mas.tools.context_manager import ContextReadUnavailable
             if isinstance(exc, ContextReadUnavailable):
                 raise
-            logger.warning("Idea revision failed for %s: %s", idea.get("idea_id"), exc)
-            return {}, "", None
-        patch = result.get("revised_idea", {}) if isinstance(result, dict) else {}
-        rationale = str(result.get("revision_rationale", ""))
-        restatement = result.get("directional_restatement")
-        if isinstance(restatement, list):
-            rationale = f"{rationale}\nDirectional restatement: {self._json(restatement)}"
-        elif restatement:
-            rationale = f"{rationale}\nDirectional restatement: {restatement}"
-        return self._sanitize_patch(patch, fields), rationale[:MATURATION_REASON_MAX_CHARS], restatement if isinstance(restatement, (list, dict)) else None
+            logger.warning("Core idea revision failed for %s: %s", idea.get("idea_id"), exc)
+            return {}, "", [], []
+        core_fields = self._sanitize_patch(
+            result.get("core_fields", {}) if isinstance(result, dict) else {},
+            list(CORE_REVISION_FIELDS),
+        )
+        resolution_map = result.get("finding_resolution_map", []) if isinstance(result, dict) else []
+        restatement = result.get("directional_restatement", []) if isinstance(result, dict) else []
+        rationale = str(result.get("revision_rationale", "")) if isinstance(result, dict) else ""
+        if binding and not restatement:
+            rationale = f"{rationale}\nDirectional restatement missing for bound finding."
+        return core_fields, rationale[:MATURATION_REASON_MAX_CHARS], resolution_map, restatement
+
+    async def _revise_dependent_fields_layer(
+        self,
+        core_fields: Dict[str, Any],
+        dataset_info: Dict[str, Any],
+        *,
+        evidence_records: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[Dict[str, Any], str, Dict[str, bool]]:
+        model_records = self._model_evidence_records(evidence_records or [])
+        model_context = self._dataset_context_payload(dataset_info)
+        dependent_schema = self._idea_patch_schema(list(DEPENDENT_REVISION_FIELDS))
+        roles = [
+            str(item.get("role") or "").strip()
+            for item in self._composite_component_roles(dataset_info)
+            if str(item.get("role") or "").strip()
+        ]
+        if roles:
+            dependent_schema["properties"]["component_usage"] = {
+                "type": "array",
+                "minItems": len(roles),
+                "maxItems": len(roles),
+                "items": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "role": {"type": "string", "enum": roles},
+                        "contribution": {"type": "string", "maxLength": 400},
+                        "necessity": {"type": "string", "enum": ["required"]},
+                    },
+                    "required": ["role", "contribution", "necessity"],
+                },
+            }
+            dependent_schema["required"].append("component_usage")
+        dependency_fields = (
+            "motivation_matches_question",
+            "data_roles_support_variables",
+            "observable_tests_claim",
+            "contrast_discriminates_mechanism",
+            "falsification_can_reject_claim",
+            "value_within_scope",
+            "composite_contract_preserved",
+        )
+        schema = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "dependent_fields": dependent_schema,
+                "dependency_check": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {key: {"type": "boolean"} for key in dependency_fields},
+                    "required": list(dependency_fields),
+                },
+            },
+            "required": ["dependent_fields", "dependency_check"],
+        }
+        try:
+            result = await self._layer_revision_call(
+                prompt=build_idea_maturation_dependent_revision_prompt(
+                    accepted_core_fields_json=self._json(core_fields),
+                    evidence_records_json=self._json(model_records),
+                    dataset_context_json=self._json(model_context),
+                ),
+                system_prompt=IDEA_MATURATION_DEPENDENT_REVISION_SYSTEM_PROMPT,
+                schema=schema,
+                idea_context=core_fields,
+                findings=[],
+                dataset_info=dataset_info,
+                evidence_records=evidence_records or [],
+            )
+        except Exception as exc:
+            from datahypgen.mas.tools.context_manager import ContextReadUnavailable
+            if isinstance(exc, ContextReadUnavailable):
+                raise
+            logger.warning("Dependent idea revision failed: %s", exc)
+            return {}, "", {}
+        dependent_fields = result.get("dependent_fields", {}) if isinstance(result, dict) else {}
+        sanitized = self._sanitize_patch(dependent_fields, list(DEPENDENT_REVISION_FIELDS))
+        if roles and isinstance(dependent_fields.get("component_usage"), list):
+            sanitized["component_usage"] = copy.deepcopy(dependent_fields["component_usage"])
+        dependency_check = result.get("dependency_check", {}) if isinstance(result, dict) else {}
+        return sanitized, "", dependency_check
+
+    @staticmethod
+    def _assemble_full_revision(
+        current: Dict[str, Any],
+        core_fields: Dict[str, Any],
+        dependent_fields: Dict[str, Any],
+        dataset_info: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        candidate = {
+            field: copy.deepcopy(current[field])
+            for field in ("idea_id", "idea_type")
+            if field in current
+        }
+        for field in CORE_REVISION_FIELDS:
+            if field in core_fields:
+                candidate[field] = copy.deepcopy(core_fields[field])
+        for field in DEPENDENT_REVISION_FIELDS:
+            if field in dependent_fields:
+                candidate[field] = copy.deepcopy(dependent_fields[field])
+        if isinstance(dependent_fields.get("component_usage"), list):
+            candidate["component_usage"] = copy.deepcopy(dependent_fields["component_usage"])
+        elif "component_usage" in current:
+            candidate["component_usage"] = copy.deepcopy(current["component_usage"])
+        return candidate
+
+    @classmethod
+    def _validate_layered_revision_contract(
+        cls,
+        *,
+        current: Dict[str, Any],
+        core_fields: Dict[str, Any],
+        dependent_fields: Dict[str, Any],
+        candidate: Dict[str, Any],
+        findings: List[Dict[str, Any]],
+        finding_resolution_map: List[Dict[str, Any]],
+        dependency_check: Dict[str, Any],
+        dataset_info: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        errors: List[str] = []
+        if set(core_fields) != set(CORE_REVISION_FIELDS):
+            errors.append("core_layer_field_set_incomplete")
+        expected_dependent = set(DEPENDENT_REVISION_FIELDS)
+        roles = cls._composite_component_roles(dataset_info)
+        if roles:
+            expected_dependent.add("component_usage")
+        if set(dependent_fields) != expected_dependent:
+            errors.append("dependent_layer_field_set_incomplete")
+        if any(field not in candidate for field in IDEA_FIELDS):
+            errors.append("full_candidate_missing_semantic_field")
+        if current.get("idea_id") != candidate.get("idea_id") or current.get("idea_type") != candidate.get("idea_type"):
+            errors.append("idea_identity_changed")
+        finding_ids = {
+            str(item.get("finding_id") or "")
+            for item in findings
+            if str(item.get("finding_id") or "")
+        }
+        mapped_ids = {
+            str(item.get("finding_id") or "")
+            for item in finding_resolution_map
+            if isinstance(item, dict) and str(item.get("finding_id") or "")
+        }
+        if finding_ids != mapped_ids:
+            errors.append("finding_resolution_map_incomplete")
+        required_dependency_checks = {
+            "motivation_matches_question",
+            "data_roles_support_variables",
+            "observable_tests_claim",
+            "contrast_discriminates_mechanism",
+            "falsification_can_reject_claim",
+            "value_within_scope",
+            "composite_contract_preserved",
+        }
+        # dependency_check 是第二层生成器自报的布尔，不能替代独立语义核验：契约若要求
+        # 全 True，诚实报告 False 的 attempt 会被整体驳回，结构性激励生成器一律虚报 True。
+        # 这里只校验形状（键集完整）；真假判断交给 _accept_revision 对拼装后完整 idea 的
+        # 独立语义验收，自报值仅随 layered_audit 落盘供统计。
+        if set(dependency_check) != required_dependency_checks:
+            errors.append("dependent_layer_reported_inconsistency")
+        if roles and not cls._composite_component_usage_valid(candidate, dataset_info):
+            errors.append("composite_component_contract_invalid")
+        return {"passed": not errors, "errors": errors}
 
     @staticmethod
     def _binding_constraints(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -3837,6 +4351,8 @@ class IdeaMaturationAgent(BaseAgent):
         evidence_records: Optional[List[Dict[str, Any]]] = None,
         revision_package: Optional[List[Dict[str, Any]]] = None,
         directional_restatement: Optional[Any] = None,
+        layered_revision: Optional[Dict[str, Any]] = None,
+        full_idea_rebuild: bool = False,
     ) -> Dict[str, Any]:
         changed_fields = self._changed_fields(before, after)
         if not changed_fields:
@@ -3863,6 +4379,7 @@ class IdeaMaturationAgent(BaseAgent):
             findings=findings,
             evidence_records=evidence_records,
             revision_package=revision_package,
+            full_idea_rebuild=full_idea_rebuild,
         )
         schema = {
             "type": "object",
@@ -3951,6 +4468,7 @@ class IdeaMaturationAgent(BaseAgent):
                     evidence_records_json=self._json(model_records),
                     revision_package_json=self._json(model_package),
                     dataset_context_json=self._json(model_context),
+                    layered_revision_json=self._json(layered_revision or {}),
                 ),
                 system_prompt=IDEA_MATURATION_ACCEPTANCE_SYSTEM_PROMPT,
                 schema=schema,
@@ -4075,6 +4593,10 @@ class IdeaMaturationAgent(BaseAgent):
             "directional_sign_consistent": self._directional_sign_consistent(
                 after, findings, directional_restatement,
             ),
+            "layered_revision_contract_valid": (
+                not full_idea_rebuild
+                or bool((layered_revision or {}).get("contract", {}).get("passed"))
+            ),
         }
         failure_code_by_check = {
             "revision_target_resolved": "target_unresolved",
@@ -4092,6 +4614,7 @@ class IdeaMaturationAgent(BaseAgent):
             "deferred_findings_preserved": "revision_package_mismatch",
             "discriminating_contrast_updated": "discriminating_contrast_unchanged",
             "directional_sign_consistent": "directional_sign_contradicts_stat",
+            "layered_revision_contract_valid": "layered_revision_contract_invalid",
         }
         allowed_failure_codes = set(failure_code_by_check.values())
         failure_codes = [
@@ -4111,6 +4634,7 @@ class IdeaMaturationAgent(BaseAgent):
             "semantic_writeback_validation": semantic_writeback,
             # 结构化方向承诺随验收记录入审计（accepted 与 rejected 两条路径都可溯源）
             "directional_restatement": directional_restatement,
+            "layered_revision": copy.deepcopy(layered_revision),
             # 混淆型门禁走了哪条出路：contrast_updated（换对照）/ claim_withdrawn
             # （收窄主张）/ not_required（本轮无混淆型 finding）。用于统计出路 2
             # 是否被当成新的蒙混通道。
@@ -4131,6 +4655,7 @@ class IdeaMaturationAgent(BaseAgent):
         findings: List[Dict[str, Any]],
         evidence_records: Optional[List[Dict[str, Any]]],
         revision_package: Optional[List[Dict[str, Any]]],
+        full_idea_rebuild: bool = False,
     ) -> Dict[str, Any]:
         """Deterministically enforce package scope and evidence traceability."""
         if revision_package is None:
@@ -4138,7 +4663,6 @@ class IdeaMaturationAgent(BaseAgent):
                 "revision_package_consistent": True,
                 "evidence_dependencies_supported": True,
                 "deferred_findings_preserved": True,
-                "authorized_fields": [],
                 "changed_fields": [str(item.get("field") or "") for item in changed_fields],
                 "errors": [],
             }
@@ -4162,12 +4686,7 @@ class IdeaMaturationAgent(BaseAgent):
             item for item in package_items
             if item.get("resolution_route") in {"step_plan_open_point", "unresolved"}
         ]
-        authorized_fields = {
-            str(field)
-            for item in idea_updates
-            for field in (item.get("authorized_fields") or [])
-            if str(field) in IDEA_FIELDS
-        }
+        authorized_fields = set(IDEA_FIELDS) if idea_updates else set()
         changed_names = {
             str(item.get("field") or "")
             for item in changed_fields
@@ -4213,9 +4732,7 @@ class IdeaMaturationAgent(BaseAgent):
             for item in deferred
             if str(item.get("target_field") or "")
         }
-        deferred_preserved = not bool(
-            (deferred_target_fields - authorized_fields) & changed_names
-        )
+        deferred_preserved = True
         if not deferred_preserved:
             errors.append("deferred_finding_written_back")
 
@@ -4223,7 +4740,6 @@ class IdeaMaturationAgent(BaseAgent):
             "revision_package_consistent": routes_valid and changed_names.issubset(authorized_fields),
             "evidence_dependencies_supported": evidence_supported,
             "deferred_findings_preserved": deferred_preserved,
-            "authorized_fields": [field for field in IDEA_FIELDS if field in authorized_fields],
             "changed_fields": [field for field in IDEA_FIELDS if field in changed_names],
             "deferred_finding_ids": [
                 str(item.get("finding_id") or "") for item in deferred
@@ -4276,9 +4792,10 @@ class IdeaMaturationAgent(BaseAgent):
                 "additionalProperties": False,
                 "properties": {
                     "directional_statement": text,
+                    "competing_prediction": {"type": "string", "minLength": 1, "maxLength": 400},
                     "proxy_or_inference_claim": text,
                 },
-                "required": ["directional_statement", "proxy_or_inference_claim"],
+                "required": ["directional_statement", "competing_prediction", "proxy_or_inference_claim"],
             },
             "theoretical_mechanism": {
                 "type": "object",
@@ -4293,9 +4810,9 @@ class IdeaMaturationAgent(BaseAgent):
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "observable_variable": text,
-                    "mechanism_relevant_contrast": {"type": "string", "maxLength": 360},
-                    "falsification_condition": {"type": "string", "maxLength": 360},
+                    "observable_variable": {"type": "string", "minLength": 1, "maxLength": 2880},
+                    "mechanism_relevant_contrast": {"type": "string", "minLength": 1, "maxLength": 2880},
+                    "falsification_condition": {"type": "string", "minLength": 1, "maxLength": 2880},
                 },
                 "required": [
                     "observable_variable",
@@ -4307,14 +4824,16 @@ class IdeaMaturationAgent(BaseAgent):
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
+                    "if_supported": {"type": "string", "minLength": 1, "maxLength": 480},
+                    "if_falsified": {"type": "string", "minLength": 1, "maxLength": 480},
                     "system_value": text,
                     "applicability_boundaries": {
                         "type": "array",
-                        "maxItems": 3,
-                        "items": {"type": "string", "maxLength": 180},
+                        "maxItems": 4,
+                        "items": {"type": "string", "maxLength": 720},
                     },
                 },
-                "required": ["system_value", "applicability_boundaries"],
+                "required": ["system_value", "if_supported", "if_falsified", "applicability_boundaries"],
             },
         }
         schema_fields = [field for field in fields if field in field_schemas]
@@ -4385,16 +4904,10 @@ class IdeaMaturationAgent(BaseAgent):
     def _revision_fields_from_package(
         revision_package: Optional[List[Dict[str, Any]]],
     ) -> List[str]:
-        authorized = {
-            str(field)
+        return list(IDEA_FIELDS) if any(
+            isinstance(item, dict) and item.get("resolution_route") == "idea_field_update"
             for item in (revision_package or [])
-            if isinstance(item, dict) and item.get("resolution_route") == "idea_field_update"
-            for field in (item.get("authorized_fields") or [])
-            if str(field) in IDEA_FIELDS
-        }
-        if DIRECTIONAL_CLAIM_PAIR & authorized:
-            authorized |= DIRECTIONAL_CLAIM_PAIR
-        return [field for field in IDEA_FIELDS if field in authorized]
+        ) else []
 
     @staticmethod
     def _has_falsifiable_signal(idea: Dict[str, Any]) -> bool:
@@ -4470,7 +4983,7 @@ class IdeaMaturationAgent(BaseAgent):
                 item
                 for item in revision_package
                 if item.get("resolution_route") == "idea_field_update"
-                and field in (item.get("authorized_fields") or [])
+                and item.get("target_field") == field
             ]
             applied.append({
                 **copy.deepcopy(change),

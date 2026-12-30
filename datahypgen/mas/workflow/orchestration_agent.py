@@ -15,10 +15,17 @@ from typing import Dict, List, Optional, Any, Callable
 
 from ..agents.base_agent import BaseAgent
 from ..agents.plan_utils import (
+    _normalize_asset_identifier,
+    evaluate_bound_dataset_fit,
+    extract_dataset_resolution_meters,
+    extract_temporal_interval,
     normalize_dataset_info_with_enriched_description,
     resolve_enriched_data_description,
 )
-from ..agents.step_plan_agent import StepPlanContractError
+from ..agents.review_evidence import catalog_options, operational_feedback
+from ..agents.catalog_evidence import research_notes, review_observations, supplement_search_leads, product_memory, selected_products
+from ..agents.step_plan_agent import StepPlanContractError, retained_previous_requirements
+from ..tools.dataset_binding_proof import requirement_core
 from ..memory.memory_manager import MemoryManager
 from ..models.model_factory import ModelFactory
 from ..skills.cross_domain_expander import CrossDomainExpander
@@ -37,6 +44,49 @@ from .data_type import (
 )
 
 logger = logging.getLogger(__name__)
+
+def _resolved_fit_conflict(previous, current, dataset_info):
+    """Reconsider a measured mismatch only with positive evidence for the same need."""
+    if not previous or previous.get("scientific_role") != current.get("scientific_role"):
+        return False
+    old_asset = previous.get("resolved_dataset") or {}
+    new_asset = current.get("resolved_dataset") or {}
+    if not old_asset.get("id") or _normalize_asset_identifier(old_asset["id"]) != _normalize_asset_identifier(new_asset.get("id")):
+        return False
+    def issues(req):
+        return {x["code"] for x in evaluate_bound_dataset_fit(
+            requirement=req, resolved_dataset=req.get("resolved_dataset"), dataset_info=dataset_info)}
+    old = issues(previous)
+    bound = current.get("resolved_dataset") or {}
+    if old - {"temporal_no_overlap"} or issues(current):
+        return False
+    # Reopen a rejected product only for fresh native evidence, never a relaxed target.
+    prior_scale = extract_dataset_resolution_meters(old_asset)
+    native = extract_dataset_resolution_meters(bound)
+    target = extract_dataset_resolution_meters({"spatial_resolution": previous.get("spatial_resolution")})
+    if not old:
+        return bool(target and prior_scale and native and native <= target < prior_scale)
+    if "temporal_no_overlap" in old:
+        if not extract_temporal_interval(bound) or not extract_temporal_interval(
+            {"temporal_coverage": current.get("temporal_coverage")}
+        ):
+            return False
+    return True
+
+
+def _rejected_bindings(requirements, rejected_ids, previous=None, dataset_info=None):
+    """Match catalog identity even when replanning renames a requirement."""
+    conflicts = {}
+    for item in requirements:
+        bound = item.get("resolved_dataset") or (item.get("dataset_binding_proof") or {}).get("resolved_dataset") or {}
+        for key in ("id", "ee_id"):
+            if _normalize_asset_identifier(bound.get(key)) in rejected_ids:
+                prior = (previous or {}).get(item["id"])
+                if _resolved_fit_conflict(prior, item, dataset_info):
+                    continue
+                conflicts[item["id"]] = bound[key]
+                break
+    return conflicts
 
 class OrchestrationAgent:
     """
@@ -953,7 +1003,10 @@ Selection rules:
    select an idea whose hypothesis contradicts its own mechanism.
 2. Usability bar: the research question must be clear, the hypothesis directional
    and falsifiable, and the observable computable from the sources named in
-   `data_synergy_and_gap`. Candidates failing this bar are out of the running.
+   `data_synergy_and_gap`. Reject any idea whose final claim reduces to product
+   misclassification, inter-product numerical disagreement, or algorithm missed
+   detection rather than a physical, ecological, or human-Earth-system process.
+   Candidates failing this bar are out of the running.
 3. Among candidates that clear rule 2, decide on `theoretical_mechanism`: prefer
    the mechanism that is least obvious given what the field already knows, and the
    `data_synergy_and_gap` describing a real complementarity between sources rather
@@ -1355,11 +1408,58 @@ mechanism difference that decided the choice, not restate the winner's abstract.
         step_context: Dict[str, Any],
         step_params: Dict[str, Any],
     ) -> Dict[str, Any]:
-        """Run requirement draft, strict resolution, then frozen final planning."""
+        """Link the experiment to actual observations before freezing graph inputs."""
         if resources_agent is None:
             raise ValueError(
                 "Resource check agent initialization failed for plan-time dataset resolution"
             )
+
+        replan = step_params.get("mode") == "replan"
+        rejected_asset_ids_cf = {
+            str(asset).strip().casefold(): str(asset).strip()
+            for asset in (step_context.get("dataset_info") or {}).get("excluded_asset_ids", [])
+            if asset
+        }
+
+        async def _resolve_requirements(
+            requirements: List[Dict[str, Any]],
+            active_audit: Dict[str, Any],
+            failed_requirement_ids: tuple[str, ...] = (),
+        ) -> Dict[str, Any]:
+            cards = dict(step_context.get("product_memory", {}))
+            cards.update(product_memory([active_audit], step_context.get("plan_refinement_feedback")))
+            choices = selected_products(requirements, cards)
+            info = step_context.get("dataset_info") or {}
+            if getattr(self, "enable_plan_refinement_phase", False):
+                info = dict(info, defer_measure_review=True)
+            if choices:
+                info = dict(info, selected_products=choices)
+                active_audit.setdefault("product_selections", []).append(dict(choices))
+            if rejected_asset_ids_cf:
+                info = dict(info, excluded_asset_ids=list(rejected_asset_ids_cf.values()))
+            if not replan:
+                res = await resources_agent.resolve_plan_dataset_requirements(
+                    required_datasets=requirements,
+                    dataset_info=info,
+                )
+                return res
+            previous_by_id = retained_previous_requirements(
+                step_context,
+                failed_requirement_ids=failed_requirement_ids,
+            )
+            resolution_requirements = []
+            for item in requirements:
+                previous = previous_by_id.get(item.get("id"))
+                if previous is not None and requirement_core(item) == requirement_core(previous):
+                    resolution_requirements.append(copy.deepcopy(previous))
+                else:
+                    resolution_requirements.append(requirement_core(item))
+            res = await resources_agent.resolve_plan_dataset_requirements(
+                required_datasets=resolution_requirements,
+                dataset_info=info,
+                reuse_verified_binding_proofs=True,
+            )
+            return res
 
         def _resolution_audit(resolution_payload: Dict[str, Any]) -> Dict[str, Any]:
             return {
@@ -1378,16 +1478,6 @@ mechanism difference that decided the choice, not restate the winner's abstract.
                 ),
             }
 
-        def _resolution_issues(resolution_payload: Dict[str, Any]) -> List[str]:
-            unresolved = list(resolution_payload.get("unresolvable_datasets") or [])
-            reports = resolution_payload.get("dataset_resolution_report") or {}
-            return [
-                "dataset requirement "
-                f"{requirement_id} did not reach resolved_strong: "
-                f"{(reports.get(requirement_id) or {}).get('bind_status_reason') or (reports.get(requirement_id) or {}).get('status') or 'unresolved'}"
-                for requirement_id in unresolved
-            ] or ["plan-time dataset resolution did not reach resolved_strong"]
-
         draft_result = await step_plan_agent.draft_required_datasets(
             step_context,
             step_params,
@@ -1401,10 +1491,19 @@ mechanism difference that decided the choice, not restate the winner's abstract.
                 ),
             )
 
-        resolution = await resources_agent.resolve_plan_dataset_requirements(
-            required_datasets=draft_requirements,
-            dataset_info=step_context.get("dataset_info") or {},
-        )
+        # Observation needs survive unsuccessful lookups, without becoming plan inputs.
+        observations = {item["id"]: requirement_core(item)
+                        for item in step_context.get("pending_observations", [])}
+        observations.update({item["id"]: requirement_core(item)
+                             for item in step_context.get("previous_required_datasets") or []})
+        observations.update({item["id"]: requirement_core(item) for item in draft_requirements})
+        if replan and (step_context.get("plan_refinement_feedback") or {}).get("dataset_actions"):
+            present = {item["id"] for item in draft_requirements}
+            draft_requirements = [*draft_requirements, *(item for rid, item in observations.items()
+                                                       if rid not in present)]
+
+        active_audit = draft_result.setdefault("step_plan_generation_audit", {})
+        resolution = await _resolve_requirements(draft_requirements, active_audit)
         verified_requirements = resolution.get("required_datasets")
         if not isinstance(verified_requirements, list):
             raise StepPlanContractError(
@@ -1415,6 +1514,23 @@ mechanism difference that decided the choice, not restate the winner's abstract.
                 ),
             )
 
+        feedback_ds_actions = (
+            (step_context.get("plan_refinement_feedback") or {}).get("dataset_actions") or []
+            if isinstance(step_context.get("plan_refinement_feedback"), dict)
+            else []
+        )
+        explicit_rejected_ids = {
+            norm
+            for act in feedback_ds_actions
+            if isinstance(act, dict)
+            for key in ("rejected_dataset_id", "rejected_id")
+            if (norm := _normalize_asset_identifier(act.get(key)))
+        } | {
+            norm
+            for aid in rejected_asset_ids_cf.values()
+            if (norm := _normalize_asset_identifier(aid))
+        }
+
         requirement_audit = copy.deepcopy(
             draft_result.get("step_plan_generation_audit") or {}
         )
@@ -1422,62 +1538,109 @@ mechanism difference that decided the choice, not restate the winner's abstract.
             resolution
         )
         unresolved_ids = list(resolution.get("unresolvable_datasets") or [])
-        if resolution.get("status") != "resolved_strong" or unresolved_ids:
+        previous_inputs = {req["id"]: req for req in step_context.get("previous_required_datasets") or []}
+        def current_conflicts():
+            return _rejected_bindings(verified_requirements, explicit_rejected_ids,
+                                      previous_inputs, step_context.get("dataset_info"))
+        conflicts = (
+            current_conflicts()
+            if replan and explicit_rejected_ids else {}
+        )
+        repair_target_ids = list(dict.fromkeys([*unresolved_ids, *conflicts]))
+        repair_report = dict(resolution.get("dataset_resolution_report") or {})
+        for rid, asset in conflicts.items():
+            repair_report[rid] = {
+                **(repair_report.get(rid) or {}),
+                "blocking_reason": "refinement_rejected_asset",
+                "rejected_dataset_id": asset,
+                "instruction": "Keep this requirement id and role. Bind a different native asset satisfying the action. Renaming or resampling cannot resolve rejection.",
+            }
+        verified_by_id = {r["id"]: r for r in verified_requirements}
+        current_for_repair = [
+            copy.deepcopy(verified_by_id.get(r["id"], r)) for r in draft_requirements
+            if r["id"] in verified_by_id or r["id"] in repair_target_ids
+        ]
+        # Lookup repair and targeted revisions only. Refinement reviews suitability.
+        requested_revision = replan and (feedback_ds_actions or step_context.get("resource_check_feedback"))
+        for attempt in range(2):
+            gaps = []
+            if requirement_audit.get("exploration") and (repair_target_ids or requested_revision):
+                gaps = await review_observations(
+                    step_plan_agent, step_context, requirement_audit, current_for_repair,
+                    repair_report, failed=repair_target_ids if attempt else (),
+                )
+                if gaps and getattr(resources_agent, "allow_online_gee_fallback", False):
+                    await supplement_search_leads(
+                        requirement_audit["exploration"][-1], resources_agent.geo_search)
+                deferred = requirement_audit["exploration"][-1].get("deferred_observations", [])
+                if not gaps and repair_target_ids and set(repair_target_ids).issubset(deferred):
+                    # A design-only correction cannot bind a missing product. Keep
+                    # it pending for review and leave verified inputs intact.
+                    break
+            if not gaps and not repair_target_ids:
+                break
             repair_result = await step_plan_agent.repair_required_datasets(
-                step_context,
-                step_params,
-                current_required_datasets=verified_requirements,
-                dataset_resolution_report=resolution.get("dataset_resolution_report")
-                or {},
-                unresolvable_datasets=unresolved_ids,
-                resolution_log=resolution.get("resolution_log") or [],
-                base_audit=requirement_audit,
+                step_context, step_params, current_required_datasets=current_for_repair,
+                dataset_resolution_report=repair_report,
+                unresolvable_datasets=repair_target_ids, base_audit=requirement_audit,
             )
-            repaired_requirements = repair_result.get("required_datasets")
-            if not isinstance(repaired_requirements, list):
-                raise StepPlanContractError(
-                    [
-                        "requirement repair did not return required_datasets as a list"
-                    ],
-                    required_datasets=verified_requirements,
-                    generation_audit=copy.deepcopy(
-                        repair_result.get("step_plan_generation_audit") or {}
-                    ),
-                )
-            resolution = await resources_agent.resolve_plan_dataset_requirements(
-                required_datasets=repaired_requirements,
-                dataset_info=step_context.get("dataset_info") or {},
-            )
-            verified_requirements = resolution.get("required_datasets")
-            if not isinstance(verified_requirements, list):
-                raise StepPlanContractError(
-                    [
-                        "plan-time dataset resolution returned an invalid requirement list after repair"
-                    ],
-                    required_datasets=repaired_requirements,
-                    generation_audit=copy.deepcopy(
-                        repair_result.get("step_plan_generation_audit") or {}
-                    ),
-                )
-            requirement_audit = copy.deepcopy(
-                repair_result.get("step_plan_generation_audit") or {}
-            )
-            requirement_audit["dataset_requirement_resolution_after_repair"] = (
-                _resolution_audit(resolution)
-            )
+            requirement_audit = repair_result.get("step_plan_generation_audit", requirement_audit)
+            repaired = repair_result["required_datasets"]
+            observations.update({item["id"]: requirement_core(item) for item in repaired})
+            retained, pending = {}, []
+            for item in repaired:
+                rid = item["id"]
+                previous = verified_by_id.get(rid)
+                if (previous is not None and rid not in repair_target_ids
+                        and requirement_core(previous) == requirement_core(item)):
+                    retained[rid] = previous
+                else:
+                    pending.append(item)
+            if attempt:
+                failed_inputs = {r["id"]: requirement_core(r) for r in current_for_repair
+                                 if r["id"] in repair_target_ids}
+                if pending and all(failed_inputs.get(r["id"]) == requirement_core(r) for r in pending):
+                    break
+                requirement_audit["dataset_requirement_resolution_before_redesign"] = (
+                    requirement_audit["dataset_requirement_resolution_after_repair"])
+            resolution = (await _resolve_requirements(pending, requirement_audit, tuple(repair_target_ids))
+                          if pending else {"status": "resolved_strong", "required_datasets": []})
+            if not isinstance(resolution.get("required_datasets"), list):
+                raise StepPlanContractError(["Invalid requirement list after binding"],
+                                            required_datasets=repaired, generation_audit=requirement_audit)
+            verified_by_id = {**retained, **{r["id"]: r for r in resolution["required_datasets"]}}
+            verified_requirements = [verified_by_id[r["id"]] for r in repaired if r["id"] in verified_by_id]
+            requirement_audit["dataset_requirement_resolution_after_repair"] = _resolution_audit(resolution)
             unresolved_ids = list(resolution.get("unresolvable_datasets") or [])
-            if resolution.get("status") != "resolved_strong" or unresolved_ids:
+            if not unresolved_ids or not requirement_audit.get("exploration"):
+                break
+            repair_target_ids = unresolved_ids
+            repair_report = dict(resolution.get("dataset_resolution_report") or {})
+            current_for_repair = [verified_by_id.get(r["id"], r) for r in repaired
+                                  if r["id"] in verified_by_id or r["id"] in unresolved_ids]
+
+        if replan and explicit_rejected_ids:
+            rejected = current_conflicts()
+            if rejected:
                 raise StepPlanContractError(
-                    _resolution_issues(resolution),
-                    required_datasets=verified_requirements,
-                    generation_audit=requirement_audit,
+                    [f"dataset requirement {rid} remained bound to rejected dataset {asset}"
+                     for rid, asset in rejected.items()],
+                    required_datasets=verified_requirements, generation_audit=requirement_audit,
                 )
 
         final_context = copy.deepcopy(step_context)
         final_context["verified_required_datasets"] = copy.deepcopy(
             verified_requirements
         )
+        bound_ids = {item["id"] for item in verified_requirements}
+        requirement_audit["pending_observations"] = [
+            item for rid, item in observations.items() if rid not in bound_ids
+        ]
+        requirement_audit["requested_observation_changes"] = copy.deepcopy(
+            (step_context.get("plan_refinement_feedback") or {}).get("dataset_actions") or []
+        )
         final_context["step_plan_requirement_audit"] = requirement_audit
+        # Only actual plan inputs require proofs. Search outcomes remain audit evidence.
         return await step_plan_agent.execute(final_context, step_params)
 
     def _build_step_plan_idea_payload(
@@ -1797,7 +1960,7 @@ mechanism difference that decided the choice, not restate the winner's abstract.
                 }
                 previous_task_plan = current_app.task_plan
                 previous_required_datasets = list(current_app.required_datasets or [])
-                resource_check_feedback = current_app.resource_check_feedback or {}
+                resource_check_feedback = operational_feedback(current_app.resource_check_feedback)
                 plan_refinement_feedback = current_app.plan_refinement_result or {}
                 replan_round = current_app.replan_round
 
@@ -2080,6 +2243,11 @@ mechanism difference that decided the choice, not restate the winner's abstract.
                             candidate_datasets=context.get("candidate_datasets", []),
                         ),
                         "dataset_info": context.get("dataset_info", {}),
+                        "product_memory": product_memory(current_app.step_plan_generation_audit, plan_refinement_feedback),
+                        "research_notes": research_notes(current_app.step_plan_generation_audit),
+                        "pending_observations": (current_app.step_plan_generation_audit[-1].get("pending_observations", [])
+                                             if current_app.step_plan_generation_audit else []),
+                        "previous_scientific_test_design": copy.deepcopy((current_app.capability_anchor_meta or {}).get("scientific_test_design")),
                         "previous_task_plan": previous_task_plan,
                         "previous_required_datasets": previous_required_datasets,
                         "plan_refinement_feedback": plan_refinement_feedback,
@@ -2211,7 +2379,7 @@ mechanism difference that decided the choice, not restate the winner's abstract.
 
             # DAG 标记仅保留给实际执行审计，不作为研究计划检查门禁。
             capability_anchor_meta = current_app.capability_anchor_meta
-            plan_dag_valid = capability_anchor_meta.get("plan_dag_valid") is True
+            plan_dag_valid = capability_anchor_meta.get("plan_dag_valid")
             plan_dag_issues = capability_anchor_meta.get("plan_dag_issues") or []
 
             logger.info(
@@ -2295,6 +2463,7 @@ mechanism difference that decided the choice, not restate the winner's abstract.
                     else False
                 ),
                 weakest_step_id=result.get("weakest_step_id") if isinstance(result, dict) else None,
+                step_contract_valid=capability_anchor_meta.get("step_contract_valid") is True,
                 plan_dag_valid=plan_dag_valid,
                 plan_dag_issues=copy.deepcopy(plan_dag_issues),
             )
@@ -2551,7 +2720,7 @@ mechanism difference that decided the choice, not restate the winner's abstract.
                     f"Active application {active_application_id} not found in application_records"
                 )
 
-            resource_check_feedback = current_app.resource_check_feedback or {}
+            resource_check_feedback = operational_feedback(current_app.resource_check_feedback)
             resource_check_payload = current_app.resource_check or {}
 
             if resource_check_feedback.get("terminal_rule") and not resource_check_feedback.get("recoverable", False):
@@ -2610,7 +2779,41 @@ mechanism difference that decided the choice, not restate the winner's abstract.
                 dataset_info = dict(getattr(session.task, "spatial_extent", {}) or {})
             dataset_info = self._generation_dataset_info(session, dataset_info)
 
+            prior_refinement_history = [
+                {
+                    "replan_round": entry.get("replan_round"),
+                    "mode": raw.get("mode"),
+                    "feedback_summary": raw.get("feedback_summary", ""),
+                    "must_preserve": list(raw.get("must_preserve") or []),
+                    "dataset_actions": list(raw.get("dataset_actions") or []),
+                    "step_level_adjustments": [
+                        adj
+                        for adj in (raw.get("step_level_adjustments") or [])
+                        if isinstance(adj, dict) and adj.get("action") != "keep"
+                    ],
+                    "semantic_alignment_issues": list(
+                        raw.get("semantic_alignment_issues") or []
+                    ),
+                    **(
+                        {"scientific_review": copy.deepcopy(raw["scientific_review"])}
+                        if isinstance(raw.get("scientific_review"), dict) and raw.get("scientific_review")
+                        else {}
+                    ),
+                }
+                for entry in getattr(current_app, "plan_refinement_attempt_history", []) or []
+                if isinstance(entry, dict)
+                and entry.get("is_valid")
+                and isinstance((raw := entry.get("raw_result")), dict)
+            ]
+
             context = {
+                "prior_refinement_history": prior_refinement_history,
+                "pending_observations": (current_app.step_plan_generation_audit[-1].get("pending_observations", [])
+                                         if current_app.step_plan_generation_audit else []),
+                "catalog_options": catalog_options(current_app.step_plan_generation_audit),
+                "revision_closure": (current_app.capability_anchor_meta or {}).get(
+                    "refinement_constraint_closure", []
+                ),
                 "goal": current_app.application_description or session.task.description,
                 "idea": copy.deepcopy(current_app.idea_candidate),
                 "idea_revision_audit": copy.deepcopy(current_app.idea_revision_audit),

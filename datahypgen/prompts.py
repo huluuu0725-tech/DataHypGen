@@ -147,6 +147,31 @@ IDEA_MATURATION_REVISION_SYSTEM_PROMPT = (
 )
 
 
+IDEA_MATURATION_CORE_REVISION_SYSTEM_PROMPT = (
+    "You rebuild the motivation and core scientific claim of one research idea. Use only the "
+    "supplied findings, authorized evidence, and dataset capabilities. Preserve the scientific "
+    "object and motivation while correcting direction, proxy strength, and mechanism defects. "
+    "A dataset's total coverage does not have to equal the study scope, but any spatial, temporal, "
+    "population, or event subset must be scientifically motivated rather than selected to evade a "
+    "finding or obtain a favorable result. Output strict JSON."
+)
+
+IDEA_MATURATION_DEPENDENT_REVISION_SYSTEM_PROMPT = (
+    "You derive the remaining fields of one research idea only from the supplied accepted "
+    "motivation and core claim, findings, authorized evidence, and dataset capabilities. The old "
+    "idea is deliberately unavailable. Do not alter the accepted first-layer fields or invent a "
+    "dataset, variable, capability, or result. Output strict JSON."
+)
+
+
+IDEA_MATURATION_DEFINITION_CONSISTENCY_SYSTEM_PROMPT = (
+    "You audit one complete research idea for definitional consistency across its fields. Report "
+    "only conflicts between two assertions that cannot both hold as written; thin evidence, "
+    "unargued links, unestablished proxies, or vague wording are not conflicts. Quote exact "
+    "excerpts verbatim. Output strict JSON."
+)
+
+
 IDEA_MATURATION_ACCEPTANCE_SYSTEM_PROMPT = (
     "You are a semantic acceptance reviewer for a revised research idea. Judge whether "
     "the requested gap was actually resolved while the scientific object, dataset relevance, "
@@ -183,6 +208,40 @@ IDEA_SELECTION_FV_SYSTEM_PROMPT = (
 )
 
 
+IDEA_SCOPE = (
+    "Use the supplied task dataset and its composite components to motivate a research direction. "
+    "State the scientific question, competing predictions and a discriminating observation. "
+    "Leave external dataset selection, specific field bindings, joins and processing design to StepPlan."
+)
+
+
+_PHYSICAL_QUANTITY_CLOSURE_GUIDANCE = (
+    "Check that the available observations close the physical quantity being claimed. "
+    "GPP ≠ NEE: a net carbon exchange claim requires a direct net flux observation or "
+    "the flux terms needed to close the balance, including ecosystem respiration. "
+    "Distinguish land surface skin temperature from near-surface air temperature and "
+    "vegetation indices from evapotranspiration or latent heat flux. "
+    "When closure is missing, narrow the claim to the quantity the data can measure."
+)
+
+_EXPECTED_EFFECT_MAGNITUDE_GUIDANCE = (
+    "Where the domain supports it, express a plausible expected effect magnitude range "
+    "or order of magnitude grounded in domain knowledge. Use relative changes or standardized "
+    "effects, or a physical range when units are confirmed. Do not invent precise point "
+    "estimates. With an unconfirmed unit or convention, use relative changes or a dimensionless "
+    "order-of-magnitude comparison and avoid absolute physical thresholds."
+)
+
+_HYPOTHESIS_ARGUMENTATION_AND_BOUNDARY_GUIDANCE = (
+    "Hypothesis argumentation logic and inference boundaries (mandatory, pre-execution idea level — never invent results; keep concise and arithmetically exact, using up to 720 tokens as a ceiling rather than padding):\n"
+    "- `computability_and_falsifiability` may use up to 720 tokens across its three subfields so the full argumentation chain is explicit:\n"
+    "  1. `observable_variable`: Define the constructible observable/proxy, explain why it validly tracks the target construct (never treat a static modeled map as direct temporal change or an observed-minus-baseline residual without an independent reference), and state the independent analytical units / effective sample scale after accounting for spatial or temporal autocorrelation (not raw pixel counts) — verify that any claimed window or post-cutoff sample count is arithmetically consistent with the dataset's actual `[start, end]` span and cadence, and do not propose asymptotic/bootstrap inference on tiny independent unit counts.\n"
+    "  2. `mechanism_relevant_contrast`: Articulate the step-by-step identification reasoning that separates the hypothesized mechanism from major confounders and rival explanations — specify (a) the counterfactual or matched contrast and key confounders held constant, keeping exposure windows temporally aligned with event windows (never apply a single fixed pre-season snapshot to compare early- vs. late-season events), (b) a negative-control / placebo regime or dependence-aware null expectation that genuinely excludes the confounder (never select controls on low activity or outcome quantiles that create floor/ceiling or post-treatment selection artifacts), and (c) the spatial or temporal hold-out / data-separation logic preventing spatial/temporal leakage.\n"
+    "  3. `falsification_condition`: State the explicit directional or magnitude outcome across both the primary contrast and the negative control that would decisively refute the hypothesis, distinguishing genuine refutation from an underpowered null.\n"
+    "- `novelty_constraints_and_value.applicability_boundaries`: Explicitly state the hypothesis argumentation boundaries — separate what the observational design CAN directly establish (e.g., conditional association, predictive transfer, or regime divergence) from broader causal, latent-process, or out-of-domain claims that the data CANNOT prove, and specify the physical, spatiotemporal, resolution, and measurement boundaries where the inference breaks down."
+)
+
+
 IDEA_GENERATION_SYSTEM_PROMPT = (
     "You generate concise, testable geospatial research ideas. Use only the supplied "
     "idea schema. Do not create an execution design, task plan, dataset requirement list, or "
@@ -198,10 +257,22 @@ def build_idea_generation_prompt(
     ideas_per_type: int,
     dataset_context_json: str,
     literature_context_json: str,
-    candidate_datasets_json: str = "[]",
+    domain_knowledge_json: str = "",
     cross_domain_axes_json: str = "[]",
     composite_component_roles_json: str = "[]",
+    external_capability_summary_json: str = "{}",
 ) -> str:
+    knowledge_block = ""
+    if domain_knowledge_json:
+        knowledge_block = f"""
+## Domain Knowledge
+{domain_knowledge_json}
+
+Use the shared dataset, application and method clusters to identify relationships
+worth exploring for this question. Treat gaps and linked suggestions as leads within
+the retrieved corpus. Check them against the dataset's measurements and the papers
+below. Develop a distinct prediction that the available observations can test.
+"""
     cross_domain_block = ""
     if cross_domain_axes_json and cross_domain_axes_json.strip() not in {"", "[]"}:
         cross_domain_block = f"""
@@ -214,9 +285,7 @@ it acts as driver, response, covariate, stratifier, or constraint. They are expl
 directions, not dataset requirements. Use them to diversify the batch: prefer that the ideas
 in this type do not all stay inside the task dataset's own research field, and where a
 direction fits this idea type, build the mechanism around the stated role. The task dataset or
-composite anchor must be able to supply the core variable, and any auxiliary data must come from the
-verified candidate list. Ignore any direction that cannot be grounded that way rather than
-inventing data for it.
+composite anchor must supply the scientific starting point.
 """
 
     composite_block = ""
@@ -233,6 +302,30 @@ an invented dataset. The idea's `component_usage` must contain exactly one requi
 each listed role.
 """
 
+    capability_block = ""
+    if external_capability_summary_json and external_capability_summary_json.strip() not in {"", "{}"}:
+        capability_block = f"""
+## Available External Observation Capabilities (Affordance Summary)
+{external_capability_summary_json}
+
+This summary aggregates the physical domains, observable quantities, spatial resolutions,
+cadences, and temporal spans available in the pre-filtered external inventory (product IDs
+are intentionally withheld until StepPlan).
+- Use a self-contained design ONLY when the task dataset's native temporal and attribute
+  granularity directly resolves the target process; when the task dataset has coarse
+  temporal bins (e.g., seasonal/annual period labels without event dates) or categorical/binary
+  masks, NEVER invent artificial sub-period dates (such as seasonal midpoints) or treat
+  coarse timing/presence labels as unvalidated proxies for latent intensity or depth —
+  actively bridge with a complementary time-series or continuous external observation
+  (aggregated at patch/event/grid-cell support), or bound the claim strictly to what the
+  coarse granularity directly identifies.
+- Invoke external signals when essential as a `confound_control`,
+  `mechanism_discriminator`, or `bridge_table`, staying grounded in the physical domains,
+  available observables, resolution range, and temporal span listed above.
+- Never assume unverified micro-scale or cross-domain observations outside these bounds,
+  and never write specific external catalog IDs into the idea.
+"""
+
     return f"""Generate exactly {ideas_per_type} distinct research ideas for one fixed idea type.
 
 idea_type: {idea_type}
@@ -243,8 +336,9 @@ applicability: {applicability}
 {dataset_context_json}
 {composite_block}
 {cross_domain_block}
+{capability_block}
 
-## Literature Context
+{knowledge_block}## Literature Context
 {literature_context_json}
 
 The literature context is selected separately for this idea type under a fixed character
@@ -257,36 +351,43 @@ claim that the topic is globally understudied. Use the contrast between dominant
 underrepresented scopes to seek concise research gaps rather than repeating the dominant
 method family.
 
-## Candidate Auxiliary Datasets (verified available)
-{candidate_datasets_json}
-
-Candidate auxiliary datasets above are the type-specific subset of the batch inventory and
-all have status `resolved_strong`. When present, the `detail` field carries a compact view of
-authoritative description, bands, resolution, and temporal coverage. When an idea
-semantically needs auxiliary data beyond the base dataset, ground it only in these candidates;
-do not invent external datasets absent from both this list and the task dataset context. An
-empty list means no strong auxiliary candidates were found for this idea type.
-
-For every idea, return `idea_dataset_grounding` as a separate list of candidate references.
-Each reference must contain an exact `candidate_id` from the supplied type-specific list and a
-`source_role` describing what that source contributes. Use an empty list for a valid base-only
-idea. Across the ideas in this type, vary candidate use where scientifically appropriate so the
-batch explores the supplied candidate range. This grounding is provenance, not part of the
-semantic idea and not an execution-level dataset requirement.
-
 Each idea must use exactly the supplied idea structure. `idea_id` and `idea_type` must
-be at most 50 tokens. Every other text value must be at most 100 tokens. Explain data
+be at most 50 tokens; `computability_and_falsifiability` may use up to 720 tokens (and
+`novelty_constraints_and_value.applicability_boundaries` up to 360 tokens) so the full
+hypothesis argumentation logic and inference boundaries are clearly explained, while every
+other text value must be at most 150 tokens. Explain data
 combination semantically through distinct single-source limits and a concrete synergy
-opportunity; do not enumerate executable dataset requirements. The research question
-must be answerable in principle, the hypothesis directional, and falsification explicit.
-`computability_and_falsifiability` must state an observable variable, a
-mechanism-relevant contrast, and an outcome that would falsify the hypothesis. Keep these
-as idea-level semantics, not an implementation recipe.
+opportunity; do not enumerate executable dataset requirements.
 
-Treat `dataset_features` and dataset-description facts as authoritative dataset
-features. Do not reject or weaken an idea that uses a profiler-emitted dataset feature.
+Scientific novelty and rigor requirements:
+- **Non-obvious, high-excitement question**: Avoid routine two-group spatial comparisons,
+  textbook correlations, or generic "does X vary by land use / climate zone?" questions.
+  Target a non-obvious physical/ecological trade-off, regime transition, scaling law,
+  asymmetric threshold, or competing-mechanism test that would genuinely surprise domain
+  researchers regardless of whether the hypothesis is supported or refuted.
+- **Actively mine cross-dataset synergies**: Where external signals help mechanism
+  discrimination or confounding control, actively mine multi-source synergies with
+  complementary accessible public geospatial products (climate/reanalysis, topography,
+  land cover, vegetation, hydrology, socioeconomic layers) rather than unverified ad-hoc maps.
+{_HYPOTHESIS_ARGUMENTATION_AND_BOUNDARY_GUIDANCE}
+Keep these as idea-level semantics. Never group by outcome quantiles and then test the same outcome.
+In competing_prediction, name a rival mechanism and its distinguishable observable prediction.
+In if_supported and if_falsified, name the specific Earth-system explanation, model
+parameterization or policy threshold affected and how each answer would revise it.
+Use the anticipated effect scale in `core_hypothesis` and `computability_and_falsifiability`
+to make the test interpretable, and explain what effects at that scale would imply in
+`novelty_constraints_and_value.if_supported` and `if_falsified`, when relevant.
+{_EXPECTED_EFFECT_MAGNITUDE_GUIDANCE}
+{_PHYSICAL_QUANTITY_CLOSURE_GUIDANCE}
+{IDEA_SCOPE}
+Describe source limits and synergy only for the supplied task input.
 
-Do not emit a task plan, tool calls, data requirement list, validation protocol, or
+Use `dataset_claim_assessments` to distinguish observed traits from input declarations.
+An `unverified_declaration` or an input description alone does not establish that a
+variable was observed. A bounded sample cannot prove a variable is absent from the
+product. Preserve the claim's scope and coverage when reasoning about it.
+
+Do not emit a task plan, tool calls, data requirement list, or
 execution-level method contract.
 """
 
@@ -590,10 +691,19 @@ def build_idea_maturation_questioning_prompt(
 {dataset_context_json}
 
 Return at most three findings. A finding must identify a real ambiguity, unsupported
-inference, missing mechanism link, missing falsification condition, or unclear data
-synergy. Treat dataset features in the Task Dataset Context as available dataset traits;
-do not cite an execution-view omission as a reason to reject them. Do not ask for a task
-plan, evaluation protocol, or implementation detail.
+inference, missing mechanism link, missing falsification condition, pseudo-negative
+control or exposure-timing mismatch that fails to exclude confounding, arithmetic
+inconsistency between dataset `[start, end]` temporal windows/cadence and claimed
+independent sample counts, unclear data
+synergy, or two fields carrying conflicting definitions of the same concept — for example
+a mechanism-type mismatch between the question and the mechanism chain or the
+mechanism-relevant contrast, a claimed target construct whose components the proxy or
+observable covers only partially, one field treating a response as already provided while
+another requires building it, or the same response variable carrying two different
+temporal aggregations or variable definitions. Quote the conflicting excerpts when
+reporting such a finding. Treat dataset features in the Task Dataset Context as available
+dataset traits; do not cite an execution-view omission as a reason to reject them. Do not
+ask for a task plan, evaluation protocol, or implementation detail.
 Use only the seven existing idea fields as target_field.
 """
 
@@ -709,8 +819,9 @@ Parent-node state: {parent_summary}
 Challenge: {question}
 Failure hypothesis: {failure_hypothesis}
 Answer only from the current idea and evidence. If the challenge assumes a dataset trait is
-missing but `dataset_features` or the dataset description contains that trait, explicitly
-state that the challenge premise is false and defend the idea on that basis. Explicitly
+missing but a matching `dataset_claim_assessments` entry supports that trait in the
+relevant scope, cite that support. An input declaration alone does not settle the
+challenge. Explicitly
 mark unsupported reasoning instead of inventing a method, dataset, task plan, or result.
 Keep `answer` under {SOCRATIC_ANSWER_CHAR_BUDGET} characters; give the reasoning that settles the challenge, not a recap of it.
 {second_layer_guidance}
@@ -759,7 +870,11 @@ The basis code you just chose constrains this choice; do not contradict it.
    pressure point worth another depth.
 2. `needs_revision` — the basis code is one of the lower three and rewriting an idea field would
    remove the defect you named. This is required whenever that defect is a mechanism failure, a
-   semantic gap, an unsupported causal or scope claim, an uncontrolled confound, a definitional
+   semantic gap, an unsupported causal or scope claim, an uncontrolled confound, a pseudo-negative
+   control (such as a low-activity floor-effect control, outcome-conditioned selection, or fixed
+   pre-season exposure mismatched to late-season events) that fails to exclude confounding, an
+   arithmetic contradiction between dataset `[start, end]` temporal coverage/cadence and claimed
+   independent sample counts or inference power, a definitional
    error, or a mismatch between the question and the hypothesis — but only when it is an actual
    error in the current idea text, not a direction you could keep probing. It applies even when the
    defender concedes the point and even when the needed fix looks obvious.
@@ -799,11 +914,15 @@ external evidence is missing.
 Set `requires_discriminating_contrast` to true when the defect you identified is that a
 competing explanation would produce the same observation as the idea's own mechanism — a
 confound, a conflation of two causes, an alternative account the stated comparison cannot rule
-out. The test is concrete: given the idea's current `mechanism_relevant_contrast`, would the
-rival explanation predict the same result? If yes, set it true. Such a defect cannot be fixed
-by restating the claim more precisely; only a comparison that separates the two explanations
-settles it. When true, use `required_contrast` to name the observable comparison, stratification,
-or control that would separate them — describe the comparison itself, not the flaw. Leave
+out, or a flawed negative control / exposure-timing mismatch (e.g., floor-effect low-activity
+cells, outcome-conditioned control selection, or a fixed spring snapshot used to compare summer
+vs. fall events) that fails to isolate the mechanism from confounders. The test is concrete:
+given the idea's current `mechanism_relevant_contrast`, would the rival explanation or selection
+artifact still predict or contaminate the result? If yes, set it true. Such a defect cannot be
+fixed by restating the claim more precisely; only a comparison or control that genuinely separates
+the two explanations settles it. When true, use `required_contrast` to name the observable
+comparison, event-aligned exposure window, stratification, or confounding-excluding negative
+control that would separate them — describe the comparison itself, not the flaw. Leave
 `required_contrast` empty and the flag false for every other kind of defect.
 
 Set `undeclared_observable_dependency` to true only when the defect is that the observable
@@ -819,9 +938,9 @@ the flag false for every other kind of defect, and never set it outside the
 When the flag is true, make `adjudication` a repair spec that names the ordered remedy, most
 constructive first: prefer building a proxy-mechanism observable from the base and declared data
 when one can land inside their temporal, spatial, and label affordances; only when an independent
-measurement is genuinely unavoidable, declare that measuring source as an explicit data role; and
+measurement is genuinely unavoidable, state the conceptual observable and leave its sourcing to StepPlan; and
 retreat the observable to a neighbouring answerable question only as the last resort. Do not
-present retreat as the default, and never defer the observable's own data to retrieval.
+present retreat as the default. A specific product or catalog ID belongs to detailed planning.
 """
 
 
@@ -834,6 +953,9 @@ def build_idea_selection_fv_prompt(*, idea_json: str, evidence_context_json: str
 ## Fixed Evidence Context
 {evidence_context_json}
 
+For anomaly_discrepancy also return physical_anomaly as required by the schema.
+{IDEA_SCOPE}
+Assess conceptual observability. A hypothesis need not name or secure external products.
 Classify exactly these six axes. Judge only the supplied idea against the supplied evidence.
 Do not infer an execution plan or require execution-level controls, metrics, dataset bindings,
 or a method contract.
@@ -846,28 +968,33 @@ score after this single model call.
 - `absent_or_contradictory_design`: the question, observables, source roles, or falsification
   contrast are absent or mutually incompatible, leaving no recognizable answerable design.
 - `major_answerability_defect`: a required observable or source is unavailable, or the design has
-  a fundamental answerability failure without a clear idea-level repair. **When `idea_data_contract_status`
-  shows `observable_source_declared: false` with non-empty `unresolved_dependency`, the observable requires
-  a specialized data source (e.g., streamflow gauges for recession constants, event labels for susceptibility)
-  that is not declared in `data_synergy_and_gap` — this is a major answerability defect at idea level.**
+  a fundamental answerability failure without a clear idea-level repair.
 - `material_design_gap`: the design has a recognizable repair path, but an observable, source
   role, alignment relation, or falsification contrast remains materially underspecified.
+  This level is the ceiling for a material shift in target, reference, comparison, or prediction
+  between question and test, or if mere non-significance is treated as refutation.
 - `answerable_with_minor_uncertainty`: the question, observables, source roles, and falsification
   contrast form an answerable design; only minor uncertainty remains.
 - `explicit_answerable_design`: those elements are unusually explicit, mutually coherent, and
-  supported by the fixed evidence with no material weakness.
+  supported by the fixed evidence. The proposed counter-observation must contradict the actual
+  prediction for the same target and reference, rather than merely leave it uncertain.
 
 `mechanism_soundness`:
 - `absent_or_contradictory_mechanism`: the mechanism is absent or contradicts the directional
   hypothesis.
 - `major_proxy_or_logic_failure`: a fatal proxy leap, reversed implication, or broken causal/logical
-  link means the stated mechanism does not entail the claim.
+  link means the stated mechanism does not entail the claim. This includes treating GPP as NEE
+  in a net exchange claim without ecosystem respiration or direct net flux evidence.
 - `material_mechanism_gap`: the intended mechanism is recognizable, but at least one material link
-  or assumption is unsupported and repairable at idea level.
+  or assumption is unsupported and repairable at idea level. At most this level if the idea
+  claims to identify a mechanism but an equally plausible alternative produces the same signal
+  and the proposed observations cannot distinguish them. Judge descriptive predictions only
+  at their stated scope.
 - `sound_with_minor_uncertainty`: the observable-to-process-to-hypothesis chain is sound, with only
   minor uncertainty.
 - `explicit_evidence_supported_mechanism`: every material link is explicit and supported by the
-  fixed evidence, with no material proxy or logic weakness.
+  fixed evidence. For mechanism identification, the proposed contrast must show how the
+  predicted observations differ under the strongest plausible rival explanation.
 
 `claim_defensibility`:
 - `absent_or_indefensible_claim`: the directional claim is absent, self-contradictory, or
@@ -875,11 +1002,14 @@ score after this single model call.
 - `major_scope_overreach`: the idea claims causation, attribution, or a hidden state far beyond
   what its observables and falsification condition could defend.
 - `material_claim_support_gap`: the claim has a recognizable repair path, but its strength, scope,
-  or target construct remains materially unsupported.
+  or target construct remains materially unsupported. At most this level if the conclusion
+  requires moving from association to causation or from proxy to hidden state without a
+  defensible identifying argument. A tentative explanation is not itself an attribution.
 - `defensible_with_minor_uncertainty`: the claim is calibrated to the stated observables and
   falsification condition, with only minor uncertainty.
 - `explicit_well_calibrated_claim`: claim strength, scope, observables, and falsification are
-  unusually explicit and supported by the fixed evidence with no material weakness.
+  unusually explicit and supported by the fixed evidence. The strongest conclusion drawn from
+  either outcome stays within what that observation could establish.
 
 `novelty_frontier`:
 - `absent_or_contradicted_novelty`: `novelty_constraints_and_value` is absent or empty, or fixed
@@ -896,14 +1026,14 @@ score after this single model call.
 `discovery_leverage`:
 - `absent_or_invalid_research_question`: the research question is absent, empty, or internally
   contradictory, so it defines no investigable outcome.
-- `descriptive_restatement`: the primary result is only a map, count, distribution, correlation,
+- `descriptive_restatement`: for anomaly_discrepancy, apply this code to product-only misclassification, numerical disagreement or missed detection. A scientific anomaly requires physical or ecological decoupling. Also apply this code to an outcome-quantile contrast testing the same outcome. More generally the primary result is only a map, count, distribution, correlation,
   or restatement of a known observable pattern, without revealing a latent target.
 - `latent_target_not_discriminated`: a hidden state, mechanism, counterfactual, discrepancy, or
   phenomenon is named, but the proposed observables cannot distinguish it from a descriptive
   alternative.
 - `discriminating_hidden_target`: the latent target and a contrast that can distinguish it from a
   descriptive alternative are explicit and coherent, with only minor uncertainty.
-- `competing_explanations_resolved`: the idea names competing explanations or states and a
+- `competing_explanations_resolved`: the idea specifies an independent comparator and how support and falsification each change a concrete mechanism explanation, parameterization or threshold. It names competing explanations or states and a
   falsifiable observation that would materially resolve which one holds.
 
 `combination_essentiality`:
@@ -913,7 +1043,7 @@ score after this single model call.
 - `contradictory_source_contract`: the declared source roles contradict the question or make the
   core observable impossible.
 - `undeclared_or_unavailable_dependency`: the core claim relies on an undeclared auxiliary signal
-  or on a declared external source with no corresponding available dataset in fixed evidence.
+  that the idea incorrectly treats as already measured by the supplied data.
 - `material_source_role_or_alignment_gap`: sources are identifiable, but their distinct roles,
   spatial/temporal/alignment relationship, sufficiency, or incremental information remains
   materially unclear; this also covers decorative multi-source context.
@@ -940,6 +1070,8 @@ def build_idea_maturation_revision_prompt(
     revision_package_json: str = "[]",
     claim_chain_derivation_context_json: str = "",
     rejected_attempts_json: str = "",
+    evolution_operators_json: str = "",
+    flat_rag_context_json: str = "",
 ) -> str:
     claim_chain_section = (
         f"""
@@ -1002,7 +1134,28 @@ and align the statement — per the Directional Claim Restatement Rule.
         if rejected_attempts_json
         else ""
     )
+    operators_section = (
+        f"""
+## Evolution Operators & Pitfall Constraints
+{evolution_operators_json}
+
+Apply relevant active operators/pitfall avoidances above to resolve the findings within their
+stated `regime_boundary`. Always include `applied_operator_ids` in the output: list the `id`
+of each adopted operator, or `[]` if none were adopted.
+"""
+        if evolution_operators_json and evolution_operators_json.strip() not in {"", "[]", "{}"}
+        else ""
+    )
+    flat_rag_section = (
+        f"""
+## Historical Task Episodes (Flat-RAG)
+{flat_rag_context_json}
+"""
+        if flat_rag_context_json and flat_rag_context_json.strip() not in {"", "[]", "{}"}
+        else ""
+    )
     return f"""Revise a research idea before detailed task planning.
+{IDEA_SCOPE} Update only editable fields.
 
 ## Current Idea
 {idea_json}
@@ -1033,11 +1186,11 @@ be silently dropped during revision. A composite task is not equivalent to using
 component.
 {claim_chain_section}
 {directional_section}
-{rejected_section}
+{rejected_section}{operators_section}{flat_rag_section}
 Return only a patch for the editable fields. Preserve the original scientific object.
 
 ## Revision Package Is Authoritative
-Resolve only `idea_field_update` items, modify only their `authorized_fields`, and cite no
+Resolve only `idea_field_update` items, regenerate the idea fields coherently, and cite no
 evidence outside their `evidence_record_ids`; a retrieved hit is a bounded source, not
 permission to infer unlisted bands, labels, coverage, resolution, or causal support.
 - `evidence_requirement: "none_required"` marks a definitional or internal-consistency fix the
@@ -1049,11 +1202,6 @@ permission to infer unlisted bands, labels, coverage, resolution, or causal supp
 - Items routed to `step_plan_open_point` or `unresolved` stay open: never write them as settled
   facts. Keeping them open does not mean adding a caveat per item — a revision that piles up
   caveats is rejected as a descriptive retreat.
-- `consistency_authorized_fields` are alignment-only: bring them in line with the NEW claim
-  (question, hypothesis, mechanism pointing the same direction as each other) and remove
-  wording the rewritten claim contradicts. Do not resolve the other finding with them, assert
-  it settled, or smuggle in unsupported dependencies. A half-rewritten idea that still asserts
-  the old direction is incoherent.
 - Do not reframe a route supported by dataset features: when the signals cannot carry the
   original causal, temporal, or label-strength claim, rewrite it as an observable
   proxy-mechanism claim serving the same scientific object — never descriptive clustering,
@@ -1062,7 +1210,7 @@ permission to infer unlisted bands, labels, coverage, resolution, or causal supp
 ## Observable Affordance Boundary
 The rewrite must land inside what the supplied datasets can measure. Before writing the patch,
 check the revised `observable_variable` and `mechanism_relevant_contrast` against the Task
-Dataset Context and candidate datasets on four tests:
+Dataset Context and candidate datasets:
 - temporal: no rate, trend, timing, onset, dynamic, or before/after observable when every
   source is a static layer, single snapshot, or multi-year climatology — a static source
   cannot acquire a time axis from another dataset;
@@ -1071,7 +1219,8 @@ Dataset Context and candidate datasets on four tests:
 - label: any class, severity level, category, ground-truth value, or validation reference must
   exist in the base or a referenced candidate dataset;
 - unit: no absolute threshold on a quantity whose unit or convention the documentation flags
-  as unconfirmed.
+  as unconfirmed;
+- physical quantity: {_PHYSICAL_QUANTITY_CLOSURE_GUIDANCE}
 When the claim cannot be rescued inside these boundaries, move it to a neighbouring question
 the sources can decide, keeping the same macro research object — that is not a
 `descriptive_retreat`; retreating to clustering, stratification, mask QA, or data-structure
@@ -1092,22 +1241,222 @@ precisely than the contrast can test.
 
 ## Aligned Claim Chain
 When several claim-chain fields are authorized, revise them as one chain: `research_question`,
-`core_hypothesis`, and `theoretical_mechanism` must assert the same direction — never leave one
-field at the pre-revision direction while another points at the revised one.
+`core_hypothesis` (`directional_statement`, `competing_prediction`, `proxy_or_inference_claim`),
+and `theoretical_mechanism` must assert the same direction and remain mutually consistent —
+never leave one field at the pre-revision direction while another points at the revised one.
+Whenever `core_hypothesis` or `novelty_constraints_and_value` is updated, keep
+`core_hypothesis.competing_prediction` distinguishable from `directional_statement` under
+`mechanism_relevant_contrast`, and keep `novelty_constraints_and_value.if_supported` and
+`if_falsified` aligned with the revised hypothesis, naming the specific Earth-system
+explanation, model parameterization, or decision threshold revised in each outcome.
+Keep a plausible expected effect scale consistent across the hypothesis, test, and scientific
+consequences. Preserve existing ranges that still apply after revision.
+{_EXPECTED_EFFECT_MAGNITUDE_GUIDANCE}
+Never group by outcome quantiles and then test the same outcome.
 
 ## Resulting Idea
 - Change only fields whose scientific meaning needs correction or alignment; an already
   compatible question or hypothesis stays unchanged, and synchronized edits are not required.
   Changing both question and hypothesis does not by itself establish coherence or preservation
   of the research target.
-- `computability_and_falsifiability` must name the observable variable, the mechanism-relevant
-  contrast, and the result pattern that would falsify the hypothesis, and must test the revised
-  claim. Rewrite it when missing, incomplete, or still aimed at the pre-revision claim; leave it
-  when already correct — do not restate it just to show the field was touched. A caveat alone
-  is not a substantive revision.
-- Do not specify data download, preprocessing, models, thresholds, task steps, output figures,
-  validation protocols, or fields outside the current idea; create no dataset requirements;
-  keep the patch compact and do not restate unchanged background.
+- `computability_and_falsifiability` (up to 720 tokens) must name the observable variable,
+  the mechanism-relevant contrast, and the result pattern that would falsify the hypothesis,
+  explicitly articulating the hypothesis argumentation logic and inference boundaries, and must
+  test the revised claim. Rewrite it when missing, incomplete, or still aimed at the pre-revision
+  claim; leave it when already correct — do not restate it just to show the field was touched.
+  A caveat alone is not a substantive revision.
+{_HYPOTHESIS_ARGUMENTATION_AND_BOUNDARY_GUIDANCE}
+- Do not specify data download, preprocessing, models, execution thresholds, task steps, output figures,
+  or fields outside the current idea; create no dataset requirements;
+  keep unchanged background concise.
+"""
+
+
+def build_idea_maturation_core_revision_prompt(
+    *,
+    current_idea_json: str,
+    findings_json: str,
+    dataset_context_json: str,
+    evidence_records_json: str = "[]",
+    revision_package_json: str = "[]",
+    rejected_attempts_json: str = "[]",
+    evolution_operators_json: str = "",
+    flat_rag_context_json: str = "",
+) -> str:
+    operators_section = (
+        f"""
+
+## Evolution Operators & Pitfall Constraints
+{evolution_operators_json}
+
+Apply relevant active operators/pitfall avoidances above to resolve the findings within their
+stated `regime_boundary`. Always include `applied_operator_ids` in the output: list the `id`
+of each adopted operator, or `[]` if none were adopted."""
+        if evolution_operators_json and evolution_operators_json.strip() not in {"", "[]", "{}"}
+        else ""
+    )
+    flat_rag_section = (
+        f"""
+
+## Historical Task Episodes (Flat-RAG)
+{flat_rag_context_json}"""
+        if flat_rag_context_json and flat_rag_context_json.strip() not in {"", "[]", "{}"}
+        else ""
+    )
+    return f"""Rebuild the motivation and core claim of a research idea before task planning.
+{IDEA_SCOPE}
+
+## Current Full Idea
+{current_idea_json}
+
+## Findings To Resolve
+{findings_json}
+
+## Authorized Revision Package
+{revision_package_json}
+
+## Authorized Evidence Records
+{evidence_records_json}
+
+## Task Dataset Context
+{dataset_context_json}
+
+## Rejected Complete Layered Attempts
+{rejected_attempts_json}{operators_section}{flat_rag_section}
+
+Return complete values for exactly these first-layer fields:
+`knowledge_anchor_and_motivation`, `research_question`, `core_hypothesis`
+(`directional_statement`, `competing_prediction`, `proxy_or_inference_claim`), and
+`theoretical_mechanism`.
+
+Derive them in that order. Treat the current full idea as the accepted starting point for this
+round. The motivation must state the scientific object, unresolved problem, and value. The
+research question must serve that motivation. `core_hypothesis.competing_prediction` must
+name a rival mechanism and an observable prediction distinguishable from `directional_statement`
+under the revised question and mechanism. A scientifically motivated country,
+region, ecosystem, event class, or time-period subset is valid and does not need to use the full
+dataset coverage. Do not shrink the question merely to evade a finding, obtain a favorable result,
+or retreat into description, data QA, or a local statistic without the original scientific value.
+
+The four fields must carry one definition per concept, checked against each other before you
+return. The mechanism type asserted by the question must be the mechanism type the hypothesis
+and mechanism chain describe: a question asking whether a variable transmits an effect is
+answered by a chain in which the effect passes through that variable, while a question asking
+whether a variable changes the strength of an effect is answered by an interaction — never
+answer one with the other. If the claimed target construct has several components, the proxy
+claim and mechanism must cover every component the claim asserts, or the claim must be scoped
+down to the components they actually cover. Name each response variable and its temporal
+aggregation one way only, and keep that same construct in the hypothesis and mechanism.
+Preserve any expected effect range that still applies to the revised core hypothesis.
+{_EXPECTED_EFFECT_MAGNITUDE_GUIDANCE}
+{_PHYSICAL_QUANTITY_CLOSURE_GUIDANCE}
+
+For every finding about direction, mechanism, proxy meaning, hidden state, causal strength, or a
+competing explanation, make the corresponding correction explicit. A directional statement must
+match any attached `micro_empirical_check`; a proxy claim must not exceed the supplied data's
+temporal, spatial, label, and unit affordances. Preserve unresolved findings as open rather than
+claiming they are solved. Introduce no execution plan or unreferenced evidence.
+"""
+
+
+def build_idea_maturation_dependent_revision_prompt(
+    *,
+    accepted_core_fields_json: str,
+    dataset_context_json: str,
+    evidence_records_json: str = "[]",
+) -> str:
+    return f"""Derive the remaining fields of a research idea before task planning.
+
+## Accepted Motivation And Core Claim
+{accepted_core_fields_json}
+
+## Authorized Evidence Records
+{evidence_records_json}
+
+## Task Dataset Context
+{dataset_context_json}
+
+The accepted first-layer result is authoritative. It is the only idea content available for this
+derivation. Generate complete values for `data_synergy_and_gap`,
+`computability_and_falsifiability`, and `novelty_constraints_and_value`; generate
+`component_usage` only when the dataset context declares required composite components.
+
+{IDEA_SCOPE}
+Derive data roles, limitations, and combination necessity from the accepted claim and supplied
+sources. Derive an observable, a mechanism-relevant contrast, and a falsification condition that
+directly test that claim. The observable and contrast must use the same response variable,
+temporal aggregation, and construct that the accepted first layer names: do not substitute a
+different response source, change the aggregation period, or silently narrow a multi-component
+construct to one component. If the accepted claim asserts several components, either test every
+asserted component or state explicitly which components the observable covers and which remain
+untested. Derive `novelty_constraints_and_value.if_supported` and `if_falsified` to name the
+specific Earth-system explanation, model parameterization, or policy threshold updated when the
+accepted first-layer claim is confirmed versus falsified. Derive value and applicability boundaries without presenting an open
+finding as solved or a hypothesis as an observed result. Preserve every required composite role.
+Keep `competing_prediction` distinguishable under the derived contrast and never group by outcome
+quantiles and then test the same outcome. Carry any valid effect scale from the accepted claim
+into the test and its scientific consequences.
+{_EXPECTED_EFFECT_MAGNITUDE_GUIDANCE}
+{_PHYSICAL_QUANTITY_CLOSURE_GUIDANCE}
+{_HYPOTHESIS_ARGUMENTATION_AND_BOUNDARY_GUIDANCE}
+If closure requires narrowing the accepted claim, state the measurement limit explicitly so
+the core claim can be revised; keep the accepted fields intact in this derivation.
+Do not alter or restate the first-layer fields, and do not introduce an execution plan.
+"""
+
+
+def build_idea_maturation_definition_consistency_prompt(
+    *,
+    idea_json: str,
+    dataset_context_json: str,
+) -> str:
+    return f"""Audit one finalized research idea for definitional consistency before it leaves the pipeline.
+
+## Final Idea
+{idea_json}
+
+## Task Dataset Context
+{dataset_context_json}
+
+Compare every pair of fields that refer to the same concept. Report a conflict only when two
+fields carry definitions that cannot both hold as written:
+- the question asserts one mechanism type while the hypothesis, mechanism chain, proxy claim,
+  or mechanism-relevant contrast implements another — an effect transmitted through a variable
+  (mediation) answered by, or tested as, an effect whose strength or sign is changed by a
+  variable (moderation), or the reverse;
+- a claimed target or reconstruction construct spans several components while the proxy claim,
+  mechanism, or observable covers only some of them, so the untested components keep the claim
+  from meaning what it says;
+- one field treats a response or capability as already provided while another requires building
+  or reconstructing that same response;
+- the same response variable carries two different temporal aggregations or two different
+  variable definitions across fields;
+- `core_hypothesis.competing_prediction` predicts the same observable outcome as
+  `directional_statement` under `mechanism_relevant_contrast`, or
+  `novelty_constraints_and_value.if_supported` / `if_falsified` contradict the current
+  `research_question` / `core_hypothesis` or swap confirmation and falsification consequences.
+For each conflict: quote the exact excerpt from each field verbatim, state both readings, name
+the field whose wording should be realigned first, and state the concrete execution consequence
+of running the idea as written. Judge the idea as it stands; a field being unchanged or reviewed
+in an earlier round is not evidence that its definition is correct.
+Anchor a mechanism-type comparison on what each field claims or tests inferentially — the
+relationship the question asks about, the hypothesis asserts, and the observable or contrast
+computes. A mechanism chain that narrates when or why the claimed effect holds (exposure
+sequences, precondition-then-outcome stories that substantiate a claimed effect form) does not
+assert a different mechanism type: flag a mechanism-type conflict only when one field's claim
+or test itself asserts that a variable transmits an effect while another field's claim or test
+asserts that the same variable changes the effect's strength or sign. Likewise, a mechanism
+chain narrating causes does not conflict with a hypothesis or observable framed as a
+conditional association: mechanisms explain why the claimed relationship holds, and the
+inferential claim lives in the question, hypothesis, and observable. Do not report a conflict
+when two excerpts are equivalent restatements of the same relationship from opposite
+perspectives (for example, a weakened positive effect of one variable and an amplified penalty
+of the complementary condition are the same interaction, not two definitions).
+Do not report a conflict when the complaint is really thin evidence, an unargued link, an
+unestablished proxy, or a limitation the idea already acknowledges: those are not definitional
+conflicts, and a conflict must not force a change of research direction by itself. Report at
+most three conflicts, the most consequential first; an idea with no such conflict must return
+an empty list.
 """
 
 
@@ -1119,6 +1468,7 @@ def build_idea_maturation_acceptance_prompt(
     dataset_context_json: str,
     evidence_records_json: str = "[]",
     revision_package_json: str = "[]",
+    layered_revision_json: str = "{}",
 ) -> str:
     return f"""Semantically check whether an idea revision should be applied.
 
@@ -1137,6 +1487,9 @@ def build_idea_maturation_acceptance_prompt(
 ## Authorized Revision Package
 {revision_package_json}
 
+## Layered Full-Idea Revision Audit
+{layered_revision_json}
+
 ## Task Dataset Context
 {dataset_context_json}
 
@@ -1147,9 +1500,30 @@ to one component fails even if that component remains relevant.
 ## Pass Rule
 Pass only when the revision resolves the cited finding, changes at least one idea field,
 preserves the original scientific object, keeps the task dataset materially relevant, and leaves
-all idea fields mutually coherent. Coherence requires `research_question`, `core_hypothesis`,
-and `theoretical_mechanism` to assert the same direction: set `idea_fields_coherent` false when
-they predict opposite directions for a condition, even if each field reads well alone. Evaluate
+all idea fields mutually coherent. Coherence has two requirements. First, direction:
+`research_question`, `core_hypothesis`, and `theoretical_mechanism` must assert the same
+direction — set `idea_fields_coherent` false when they predict opposite directions for a
+condition, even if each field reads well alone. Second, definitions: two fields must not carry
+conflicting definitions of the same concept. Set `idea_fields_coherent` false when, for
+example, the question asks one mechanism type while the mechanism chain, proxy claim, or
+mechanism-relevant contrast implements another (an effect transmitted through a variable —
+mediation — versus an effect whose strength or sign is changed by a variable — moderation); a
+claimed target construct spans components that the proxy, mechanism, or observable covers only
+partially; one field treats a response as already provided while another requires building or
+reconstructing that same response; or the same response variable is described with two
+different temporal aggregations or two different variable definitions. Anchor a mechanism-type
+comparison on what the fields claim or test inferentially; an explanatory chain in
+`theoretical_mechanism` that narrates when or why the claimed effect holds does not by itself
+assert a different mechanism type, a causal narrative does not conflict with a hypothesis or
+observable framed as a conditional association, and equivalent restatements of the same
+relationship from opposite perspectives (a weakened positive effect of one variable and an
+amplified penalty of the complementary condition) are one definition, not a conflict. For a definitional
+rejection, quote both conflicting excerpts in `reason`, name their fields, state the two
+readings, and explain the execution consequence. Judge the resulting idea as it stands: text
+being unchanged from the before-version is not evidence that a definition is correct. Do not
+set `idea_fields_coherent` false merely because evidence is thin, a link is not fully argued, a
+proxy is unestablished, or wording is vague — a definitional conflict requires two assertions
+that cannot both hold as written. Evaluate
 the meaning of the resulting fields, not which fields were edited — a question-only or
 hypothesis-only edit can be coherent, and changing both can still contradict or replace the
 original target. Compare research objects, variable meanings, population and temporal scope,
@@ -1159,14 +1533,19 @@ affects the research design. Do not infer incompatibility merely from unchanged 
 and do not reject because a profiler-emitted dataset feature was not exposed in one local
 execution view.
 
+When the layered audit is present, every semantic idea field was regenerated in this attempt.
+Judge the complete resulting idea rather than treating unchanged wording as automatically safe.
+The first-layer motivation and core claim are authoritative; data roles, observables, contrasts,
+falsification, value, and boundaries must all derive from them. A scientifically motivated spatial
+or temporal subset is valid even when the dataset covers more, provided the claim and boundaries
+name that scope and the subset was not chosen merely to evade a finding or obtain a favorable
+result.
+
 ## Per-Flag Criteria
-- `revision_package_consistent` false when a changed field is outside the item's
-  `authorized_fields`, the writeback does not implement the stated `writeback_intent`, or an
-  item routed to `step_plan_open_point`/`unresolved` is presented as solved.
-- A change inside a `consistency_authorized_fields` entry is expected when it merely aligns the
-  field with the rewritten claim: do not set `revision_package_consistent` or
-  `deferred_findings_preserved` false for that alone — set them false only when the change goes
-  further, presenting a deferred finding as solved or smuggling in an unsupported dependency.
+- All semantic fields may be regenerated together. Judge `revision_package_consistent`
+  by whether the revision implements the routed writeback intentions, only `idea_field_update`
+  findings are claimed resolved, and deferred findings remain open. The package does not
+  restrict which idea fields may change.
 - `evidence_dependencies_supported` false only when the revised idea introduces or relies on a
   named dataset, signal, variable, material property, terrain attribute, coverage, resolution,
   or data capability absent from the package-referenced evidence records. For an item with
@@ -1198,11 +1577,13 @@ execution view.
   downloads, output artifacts, or an execution-level method contract.
 - `observable_within_data_affordance` false when the revised `computability_and_falsifiability`
   needs what no supplied source can measure: a rate, trend, timing, onset, dynamic, or
-  before/after change while every source is static; a feature finer than the coarsest source the
-  contrast depends on; a class, severity level, ground-truth value, or validation reference that
-  neither the base nor a referenced candidate dataset provides; an absolute threshold on a
-  quantity whose unit or convention the documentation flags as unconfirmed. Judge against the
-  datasets, not the idea's own `data_synergy_and_gap`. Moving the claim to a neighbouring
-  question the sources can decide, keeping the same macro research object, satisfies this check
-  and is not a `descriptive_retreat`.
+  before/after change while every source is static; a window or post-cutoff independent sample
+  count that exceeds the dataset's actual `[start, end]` temporal span and cadence or applies
+  asymptotic/bootstrap inference to a tiny count of independent temporal/spatial units; a feature
+  finer than the coarsest source the contrast depends on; a class, severity level, ground-truth
+  value, or validation reference that neither the base nor a referenced candidate dataset
+  provides; an absolute threshold on a quantity whose unit or convention the documentation flags
+  as unconfirmed. Judge against the datasets, not the idea's own `data_synergy_and_gap`. Moving
+  the claim to a neighbouring question the sources can decide, keeping the same macro research
+  object, satisfies this check and is not a `descriptive_retreat`.
 """

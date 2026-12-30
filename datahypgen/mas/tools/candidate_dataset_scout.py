@@ -15,6 +15,11 @@ GEE_CATALOG_SOURCES = {"GEE_OFFICIAL", "GEE_COMMUNITY"}
 
 logger = logging.getLogger(__name__)
 
+
+def is_deprecated_candidate(entry: Dict[str, Any]) -> bool:
+    return "[deprecated]" in str(entry.get("title") or "").casefold()
+
+
 DEFAULT_TOP_N = 30
 # 召回池必须显著大于每路输出上限，否则文本粗排就等于终选，
 # `_evaluate_candidate_set` / `_rank_candidate_set` 的绑定判据没有重排空间。
@@ -149,6 +154,49 @@ class CandidateDatasetScout:
         )
 
     @classmethod
+    def _extract_task_region(cls, base_dataset: Dict[str, Any]) -> str:
+        if not isinstance(base_dataset, dict):
+            return ""
+        desc = cls._data_description(base_dataset)
+        sc = desc.get("spatial_coverage")
+        candidates = [
+            sc.get("region_name") if isinstance(sc, dict) else sc,
+            desc.get("region_name"),
+            (desc.get("resolved_profile_context") or {}).get("region")
+            if isinstance(desc.get("resolved_profile_context"), dict)
+            else "",
+            base_dataset.get("region_name"),
+            (base_dataset.get("geometry") or {}).get("region_name")
+            if isinstance(base_dataset.get("geometry"), dict)
+            else "",
+        ]
+        for raw in candidates:
+            text = cls._normalize_query(raw)
+            if text and text.casefold() not in {"global", "world", "earth"}:
+                return text
+        return ""
+
+    @classmethod
+    def _extract_task_temporal_coverage(cls, base_dataset: Dict[str, Any]) -> Dict[str, str]:
+        if not isinstance(base_dataset, dict):
+            return {}
+        desc = cls._data_description(base_dataset)
+        rpc = desc.get("resolved_profile_context") if isinstance(desc.get("resolved_profile_context"), dict) else {}
+        text = cls._flatten_text([
+            desc.get("temporal_coverage"),
+            rpc.get("temporal_scope"),
+            base_dataset.get("temporal_coverage"),
+        ])
+        years = [int(y) for y in re.findall(r"\b(?:19\d{2}|20\d{2})\b", text)]
+        if not years:
+            return {}
+        return {
+            "start": f"{min(years)}-01-01",
+            "end": f"{max(years)}-12-31",
+            "coverage_mode": "overlap",
+        }
+
+    @classmethod
     def _variable_queries(cls, description: Dict[str, Any]) -> List[str]:
         variables = description.get("variables")
         if not isinstance(variables, list):
@@ -274,15 +322,44 @@ class CandidateDatasetScout:
             for query in by_axis[axis]
         ]
 
+    async def scout_refinement_query(self, query: str) -> List[Dict[str, Any]]:
+        """Return strong candidates for a targeted query, trying local data first."""
+        intent = {"query_text": query, "search_k": PER_QUERY_RECALL_POOL_K}
+        results = self.geo_search.rank_local_datasets(intent, limit=PER_QUERY_LOCAL_TOP_K)
+        source = "local"
+        if self.enable_online_scouting and not any(
+            result.get("status") == "resolved_strong" for result in results
+        ):
+            results = await self.geo_search.rank_online_datasets(intent, limit=PER_QUERY_ONLINE_TOP_K)
+            source = "online"
+        query_record = {"axis": "refinement", "query": query}
+        entries = [
+            entry
+            for result in results
+            if result.get("status") == "resolved_strong"
+            and (entry := self._candidate_entry(
+                query_record=query_record, source_label=source, result=result
+            )) is not None
+        ]
+        return sorted(entries, key=is_deprecated_candidate)[:2]
+
     async def _resolve_query(
         self,
         query_record: Dict[str, str],
+        *,
+        explicit_region: str = "",
+        temporal_coverage: Optional[Dict[str, str]] = None,
     ) -> Tuple[Dict[str, str], List[Tuple[str, Dict[str, Any]]]]:
         query = query_record["query"]
-        resolution_intent = {
+        resolution_intent: Dict[str, Any] = {
             "query_text": query,
             "search_k": PER_QUERY_RECALL_POOL_K,
         }
+        if explicit_region:
+            resolution_intent["explicit_region"] = explicit_region
+        if temporal_coverage:
+            resolution_intent["temporal_coverage"] = temporal_coverage
+            resolution_intent["time_hard_filter"] = False
         local_results = self.geo_search.rank_local_datasets(
             resolution_intent,
             limit=PER_QUERY_LOCAL_TOP_K,
@@ -396,6 +473,10 @@ class CandidateDatasetScout:
             "observable": observable,
             "binding_decision": copy.deepcopy(result.get("binding_decision", {})),
         }
+        start_date = str(props.get("start_date") or "").strip()
+        end_date = str(props.get("end_date") or "").strip()
+        if start_date or end_date:
+            entry["temporal_extent"] = [start_date or None, end_date or None]
         inferred_preference = cls._infer_source_preference_from_dataset_source(
             dataset_source,
             source_label,
@@ -486,10 +567,28 @@ class CandidateDatasetScout:
         candidates: List[Dict[str, Any]],
         *,
         top_n: int,
+        task_temporal_coverage: Optional[Dict[str, str]] = None,
     ) -> List[Dict[str, Any]]:
+        t_start_y = int(str((task_temporal_coverage or {}).get("start") or "0")[:4] or 0)
+        t_end_y = int(str((task_temporal_coverage or {}).get("end") or "0")[:4] or 0)
+
+        def _temporal_fit_tier(item: Dict[str, Any]) -> int:
+            if not (t_start_y and t_end_y):
+                return 1
+            ext = item.get("temporal_extent") or (item.get("detail") or {}).get("temporal_extent")
+            if isinstance(ext, list) and len(ext) >= 2:
+                sy, ey = str(ext[0] or "")[:4], str(ext[1] or "")[:4]
+                if sy.isdigit() and ey.isdigit():
+                    s_int, e_int = int(sy), int(ey)
+                    if (e_int - s_int) >= 1 and (e_int < t_start_y or s_int > t_end_y):
+                        return 0
+            return 1
+
         ranked = sorted(
             candidates,
             key=lambda item: (
+                not is_deprecated_candidate(item),
+                _temporal_fit_tier(item),
                 cls._candidate_score(item),
                 item.get("id", ""),
             ),
@@ -581,8 +680,14 @@ class CandidateDatasetScout:
         )
         if not query_axes:
             return empty
+        explicit_region = self._extract_task_region(base_dataset)
+        task_temporal_coverage = self._extract_task_temporal_coverage(base_dataset)
         batches = [
-            await self._resolve_query(query_record)
+            await self._resolve_query(
+                query_record,
+                explicit_region=explicit_region,
+                temporal_coverage=task_temporal_coverage,
+            )
             for query_record in query_axes
         ]
 
@@ -647,6 +752,7 @@ class CandidateDatasetScout:
         strong_candidates = self._select_diverse_strong_candidates(
             list(strong_by_id.values()),
             top_n=max(1, int(top_n)),
+            task_temporal_coverage=task_temporal_coverage,
         )
         strong_ids = {item["id"] for item in strong_candidates}
         axis_coverage = {

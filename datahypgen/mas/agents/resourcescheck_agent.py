@@ -27,7 +27,9 @@ from ..tools.dataset_source_clients import probe_dataset
 from ..tools.dataset_resolution_semantics import (
     classify_region_match,
     detect_family_matches,
+    detect_source_families,
     extract_region_terms,
+    extract_source_family_terms,
     infer_identity_concepts,
     infer_observable_identity,
     is_climate_identity_text,
@@ -87,6 +89,7 @@ _PACKAGE_IMPORT_ALIASES = {
     "earthengine-api": "ee",
     "earthengine": "ee",
     "google-earth-engine": "ee",
+    "google-cloud-earthengine": "ee",
     "scikit-learn": "sklearn",
     "scikit-image": "skimage",
     "pytorch": "torch",
@@ -526,6 +529,66 @@ class ResourcesCheck_Agent(BaseAgent):
                 f"Rule={termination['terminal_rule']}, Reason={termination['reason']}"
             )
 
+        rc_operators = context.get("resource_memory_operators") or []
+        resource_memory_advisories: List[Dict[str, Any]] = []
+        if isinstance(rc_operators, list) and rc_operators:
+            diag_blob = json.dumps(
+                {
+                    "dataset_info": updated_dataset_info,
+                    "dataset_resolution_failures": dataset_resolution_failures,
+                    "adjustments": adjustments,
+                    "step_failures": impl_validation.get("step_failures", []),
+                },
+                default=str,
+            ).lower()
+            for op in rc_operators:
+                if not isinstance(op, dict):
+                    continue
+                trig = op.get("trigger") or {}
+                action = op.get("operator") or {}
+                op_id = str(op.get("id") or "")
+                instruction = str(action.get("instruction") or "")
+                obs_pat = str(trig.get("observational_pattern") or "")
+                var_type = str(trig.get("variable_or_sensor_type") or "")
+                tokens = [
+                    tok
+                    for tok in re.findall(r"[a-z0-9_]+", f"{obs_pat} {var_type} {instruction}".lower())
+                    if len(tok) >= 4
+                ]
+                matched = any(tok in diag_blob for tok in tokens) if tokens else False
+                resource_memory_advisories.append(
+                    {
+                        "id": op_id,
+                        "failure_axis": str(trig.get("failure_axis") or ""),
+                        "action_type": str(action.get("action_type") or ""),
+                        "instruction": instruction,
+                        "regime_boundary": str(op.get("regime_boundary") or ""),
+                        "observational_pattern": obs_pat,
+                        "variable_or_sensor_type": var_type,
+                        "matched": matched,
+                    }
+                )
+            if resource_memory_advisories:
+                logger.info(
+                    f"[Memory-v1 ResourceCheck] Surfaced {len(resource_memory_advisories)} "
+                    f"resource operator advisories for {active_application_id}: "
+                    f"{[a['id'] for a in resource_memory_advisories]}"
+                )
+                if termination.get("should_terminate"):
+                    advisory_text = "; ".join(
+                        f"[{a['id']}] {a['instruction']}"
+                        for a in resource_memory_advisories
+                        if a.get("instruction")
+                    )
+                    if advisory_text:
+                        existing_hint = str(termination.get("recovery_hint") or "").strip()
+                        if advisory_text not in existing_hint:
+                            termination["recovery_hint"] = (
+                                f"{existing_hint} | Memory Pitfall Advisories: {advisory_text}"
+                                if existing_hint
+                                else f"Memory Pitfall Advisories: {advisory_text}"
+                            )
+
         overall_failure_class = str(termination.get("failure_class", "") or "").strip()
         validation_failure_class = str(impl_validation.get("failure_class", "") or "").strip()
         if validation_failure_class:
@@ -552,6 +615,7 @@ class ResourcesCheck_Agent(BaseAgent):
             "weakest_step_id": impl_validation["weakest_step_id"],
             "step_failures": impl_validation["step_failures"],
             "failure_class": overall_failure_class,
+            **({"resource_memory_advisories": resource_memory_advisories} if resource_memory_advisories else {}),
         }
     @staticmethod
     def _normalize_local_data_path(data_path: Any) -> str:
@@ -781,6 +845,7 @@ class ResourcesCheck_Agent(BaseAgent):
         *,
         required_datasets: List[Dict[str, Any]],
         dataset_info: Dict[str, Any],
+        reuse_verified_binding_proofs: bool = False,
     ) -> Dict[str, Any]:
         """Resolve requirement drafts before StepPlan may generate a final graph."""
         if not isinstance(required_datasets, list):
@@ -807,11 +872,12 @@ class ResourcesCheck_Agent(BaseAgent):
             task_plan=[],
             dataset_info=working_dataset_info,
             require_binding_proof=False,
+            reuse_verified_binding_proofs=reuse_verified_binding_proofs,
         )
         reports = resolved_info.get("dataset_resolution_report") or {}
         resolved_entries = resolved_info.get("resolved_datasets") or {}
         proofed_requirements: List[Dict[str, Any]] = []
-        downgraded_optional_requirements: List[Dict[str, Any]] = []
+        omitted_optional_requirements: List[Dict[str, Any]] = []
         hard_unresolvable_ids: List[str] = []
 
         for requirement in resolved_info.get("required_datasets") or []:
@@ -819,7 +885,22 @@ class ResourcesCheck_Agent(BaseAgent):
             requirement_id = self._get_required_dataset_id(requirement_copy)
             report = reports.get(requirement_id) or {}
             if report.get("status") == "resolved_strong":
+                if (
+                    reuse_verified_binding_proofs
+                    and report.get("resolution_source") == "binding_proof_reuse"
+                    and validate_dataset_binding_proof(requirement_copy)[0]
+                ):
+                    proofed_requirements.append(requirement_copy)
+                    continue
                 resolved_entry = resolved_entries.get(requirement_id)
+                # Keep the requested window in the report. Only the usable dates
+                # belong in the executable requirement signed by the proof.
+                constraints = report.get("constraint_report") or {}
+                if constraints.get("temporal_coverage_match") == "contained":
+                    window = constraints["catalog_window"]
+                    requirement_copy["temporal_coverage"].update(
+                        start=window["start"], end=window["end"]
+                    )
                 try:
                     requirement_copy["dataset_binding_proof"] = (
                         build_dataset_binding_proof(
@@ -838,19 +919,7 @@ class ResourcesCheck_Agent(BaseAgent):
             execution_level = self._get_requirement_execution_requirement_level(
                 requirement_copy
             )
-            unbound_class = str(report.get("unbound_class") or "").strip()
-            if execution_level == "required" and unbound_class == "no_candidate":
-                requirement_copy["execution_requirement_level"] = "optional"
-                requirement_copy["resolution_status"] = str(
-                    report.get("binding_status") or report.get("status") or "unbound"
-                )
-                requirement_copy["resolved_dataset"] = None
-                requirement_copy["dataset_resolution_failure"] = copy.deepcopy(report)
-                requirement_copy["plan_time_resolution_action"] = (
-                    "downgraded_to_optional_no_candidate"
-                )
-                downgraded_optional_requirements.append(requirement_copy)
-                continue
+            # No candidate is a search result, not permission to demote a requirement.
             if execution_level == "optional":
                 requirement_copy["resolution_status"] = str(
                     report.get("binding_status") or report.get("status") or "unbound"
@@ -860,7 +929,7 @@ class ResourcesCheck_Agent(BaseAgent):
                 requirement_copy["plan_time_resolution_action"] = (
                     "omitted_from_frozen_contract_optional_unresolved"
                 )
-                downgraded_optional_requirements.append(requirement_copy)
+                omitted_optional_requirements.append(requirement_copy)
                 continue
             hard_unresolvable_ids.append(requirement_id)
 
@@ -870,7 +939,7 @@ class ResourcesCheck_Agent(BaseAgent):
             ),
             "required_datasets": proofed_requirements,
             "unresolvable_datasets": hard_unresolvable_ids,
-            "omitted_optional_datasets": downgraded_optional_requirements,
+            "omitted_optional_datasets": omitted_optional_requirements,
             "dataset_resolution_report": copy.deepcopy(reports),
             "resolution_log": copy.deepcopy(
                 resolved_info.get("resolution_log") or []
@@ -882,6 +951,8 @@ class ResourcesCheck_Agent(BaseAgent):
         task_plan: List[Dict[str, Any]],
         dataset_info: Dict[str, Any],
         require_binding_proof: bool = False,
+        *,
+        reuse_verified_binding_proofs: bool = False,
     ) -> tuple:
         """
         B-3: 显式外部数据 requirement 批量检查与绑定。
@@ -917,10 +988,22 @@ class ResourcesCheck_Agent(BaseAgent):
             requirement_id = self._get_required_dataset_id(req_item)
             req = self._upgrade_legacy_required_dataset_contract(req_item)
 
-            if require_binding_proof:
+            selected_id = dataset_info.get("selected_products", {}).get(requirement_id)
+            excluded_asset_cf = {
+                str(item).strip().casefold()
+                for item in (dataset_info.get("excluded_asset_ids") or [])
+                if str(item or "").strip()
+            }
+            if require_binding_proof or reuse_verified_binding_proofs:
                 proof_valid, proof_reason, proof_entry = (
                     validate_dataset_binding_proof(req)
                 )
+                if proof_valid and selected_id and selected_id != (proof_entry.get("id") or proof_entry.get("ee_id")):
+                    proof_valid, proof_reason = False, "selected_product_changed"
+                if proof_valid and excluded_asset_cf and isinstance(proof_entry, dict):
+                    proof_aid = str(proof_entry.get("id") or proof_entry.get("ee_id") or "").strip()
+                    if proof_aid and proof_aid.casefold() in excluded_asset_cf:
+                        proof_valid, proof_reason = False, f"excluded_rejected_asset:{proof_aid}"
                 if proof_valid:
                     resolved[requirement_id] = proof_entry
                     proof = req["dataset_binding_proof"]
@@ -966,7 +1049,8 @@ class ResourcesCheck_Agent(BaseAgent):
                             "attempts": [],
                         }
                     )
-                else:
+                    continue
+                if require_binding_proof:
                     resolution_report[requirement_id] = {
                         "status": "unresolved_binding_proof",
                         "dataset_name": dataset_name,
@@ -996,12 +1080,14 @@ class ResourcesCheck_Agent(BaseAgent):
                             "attempts": [],
                         }
                     )
-                continue
+                    continue
 
             modality = req.get("modality", "unknown")
             retrieval_hint = str(req.get("retrieval_hint", "auto")).lower()
             attempts: List[Dict[str, Any]] = []
             search_intent = self._build_dataset_search_intent(req, dataset_info)
+            if dataset_info.get("defer_measure_review") is True:
+                search_intent["defer_measure_review"] = True
             search_intent["search_k"] = search_limit
 
             best_result: Dict[str, Any] = {
@@ -1016,7 +1102,7 @@ class ResourcesCheck_Agent(BaseAgent):
             }
             best_strategy = ""
 
-            primary_resolution = self._resolve_primary_dataset_requirement(req, dataset_info)
+            primary_resolution = {} if selected_id else self._resolve_primary_dataset_requirement(req, dataset_info)
             if primary_resolution.get("matched"):
                 if primary_resolution.get("entry"):
                     entry = dict(primary_resolution["entry"])
@@ -1090,14 +1176,21 @@ class ResourcesCheck_Agent(BaseAgent):
                 continue
 
             seen_local_candidate_ids: set = set()
-            for query in self._build_search_queries_from_intent(search_intent):
+            native_alternatives = {}
+            queries = [selected_id] if selected_id else self._build_search_queries_from_intent(search_intent)
+            for query in queries:
                 attempt_intent = {
                     **search_intent,
                     "query_text": query,
                     "raw_query": query,
                     "search_k": search_limit,
                 }
-                local_result = self.geo_search.resolve_local_dataset(attempt_intent)
+                if selected_id:
+                    local_result = self.geo_search.resolve_selected_product(attempt_intent, selected_id)
+                else:
+                    local_result = self.geo_search.resolve_local_dataset(attempt_intent)
+                if self.allow_online_gee_fallback and local_result.get("candidate") is not None:
+                    local_result = await self.geo_search.supplement_asset_metadata(attempt_intent, local_result)
                 local_result = await self._validate_resolution_candidate_identity(
                     local_result,
                     req=req,
@@ -1113,7 +1206,29 @@ class ResourcesCheck_Agent(BaseAgent):
                     "found": local_result.get("candidate") is not None,
                     "status": local_result.get("status"),
                     "reasons": local_result.get("reasons", []),
+                    "asset_metadata_lookup": local_result.get("asset_metadata_lookup"),
                 })
+                # An unrelated weak hit can outrank the requested product. Preserve
+                # the exact product's field evidence without promoting it to a binding.
+                decision = local_result.get("binding_decision") or {}
+                constraints = decision.get("constraint_report") or {}
+                sample = constraints.get("catalog_band_sample") or {}
+                asset = self._resolution_candidate_id(local_result)
+                if asset and sample.get("asset") == asset and asset not in native_alternatives:
+                    native_alternatives[asset] = {
+                        "id": asset,
+                        "binding_decision": {
+                            "constraint_report": {key: constraints[key] for key in (
+                                "catalog_band_sample", "catalog_window", "observation"
+                            ) if key in constraints},
+                            "blocking_reasons": decision.get("blocking_reasons", []),
+                            "verification_gaps": decision.get("verification_gaps", []),
+                        },
+                    }
+                if selected_id:
+                    best_result = local_result
+                    best_strategy = "selected_catalog_product"
+                    break
                 if self._is_better_resolution_result(local_result, best_result):
                     best_result = local_result
                     best_strategy = "local_resolution"
@@ -1145,6 +1260,7 @@ class ResourcesCheck_Agent(BaseAgent):
                     continue
                 if self.allow_online_gee_fallback and local_result.get("status") != "resolved_strong":
                     online_result = await self.geo_search.resolve_online_dataset(attempt_intent)
+                    online_result = await self.geo_search.supplement_asset_metadata(attempt_intent, online_result)
                     online_result = await self._validate_resolution_candidate_identity(
                         online_result,
                         req=req,
@@ -1160,6 +1276,7 @@ class ResourcesCheck_Agent(BaseAgent):
                         "found": online_result.get("candidate") is not None,
                         "status": online_result.get("status"),
                         "reasons": online_result.get("reasons", []),
+                        "asset_metadata_lookup": online_result.get("asset_metadata_lookup"),
                     })
                     if self._is_better_resolution_result(online_result, best_result):
                         best_result = online_result
@@ -1169,7 +1286,7 @@ class ResourcesCheck_Agent(BaseAgent):
                         best_strategy = "online_catalog_resolution"
                         break
 
-            if best_result.get("status") != "resolved_strong":
+            if not selected_id and best_result.get("status") != "resolved_strong":
                 family_result = await self._try_family_substitution(
                     req,
                     search_intent,
@@ -1235,32 +1352,17 @@ class ResourcesCheck_Agent(BaseAgent):
                     ),
                 }
 
-            # 对外部源（NASA_CMR / PLANETARY_COMPUTER / EARTH_SEARCH）放宽绑定条件：
-            # 只要达到 weak 阈值且无阻断原因，就接受为可绑定（升级到 strong）。
-            # 这些源缺少时空详情，无法满足冻结约束，但不应因此被拒绝。
-            candidate = best_result.get("candidate")
-            is_external_source = False
-            if candidate is not None:
-                candidate_source = getattr(candidate, "source", "")
-                candidate_props = getattr(candidate, "properties", {}) or {}
-                dataset_source = candidate_props.get("dataset_source", "")
-                is_external_source = any(
-                    ext_src in candidate_source or ext_src in dataset_source
-                    for ext_src in ("NASA_CMR", "PLANETARY_COMPUTER", "EARTH_SEARCH")
-                )
-
-            if (
-                final_status == "resolved_weak"
-                and candidate is not None
-                and not blocking_reasons
+            selected = best_result.get("candidate")
+            if selected and best_candidate_summary and (
+                self._resolution_candidate_id(best_result) == best_candidate_summary.get("id")
             ):
-                final_status = "resolved_strong"
-                if is_external_source:
-                    if "external_source_binding_relaxed" not in soft_reasons:
-                        soft_reasons.append("external_source_binding_relaxed")
-                else:
-                    if "accepted_nonblocking_candidate_as_strong" not in soft_reasons:
-                        soft_reasons.append("accepted_nonblocking_candidate_as_strong")
+                props = getattr(selected, "properties", None) or {}
+                best_candidate_summary = {
+                    **best_candidate_summary,
+                    "type": props.get("type") or getattr(selected, "feature_type", None) or best_candidate_summary.get("type"),
+                    "description": str(props.get("description") or "")[:650],
+                    "parameters": (props.get("parameters") or [])[:12],
+                }
 
             if final_status in {"resolved_strong", "resolved_weak"} and best_result.get("candidate") is not None:
                 entry = await self._build_retrieved_entry(
@@ -1362,6 +1464,7 @@ class ResourcesCheck_Agent(BaseAgent):
             else:
                 unbound_class = "real_unreachable"
             resolution_report[requirement_id] = {
+                "native_alternatives": list(native_alternatives.values())[:3],
                 "status": final_status,
                 "dataset_name": dataset_name,
                 "binding_status": final_status,
@@ -1585,6 +1688,10 @@ class ResourcesCheck_Agent(BaseAgent):
         # 供下游身份判定复用的干净证据：不含 name/title 的需求名回退值。
         # `_validate_requirement_identity_semantics` 以此替代重新拼接 entry 字段。
         entry["candidate_identity_evidence"] = candidate_identity_text
+        for key in ("description", "bands", "physical_variables", "temporal_extent",
+                    "temporal_resolution", "cadence", "gsd", "asset_metadata_lookup", "online_metadata"):
+            if props.get(key) is not None:
+                entry[key] = props[key]
         if note:
             entry["note"] = note
         return entry
@@ -1806,12 +1913,45 @@ class ResourcesCheck_Agent(BaseAgent):
             allowed_product_families = [allowed_product_families]
         frozen_constraints = req.get("frozen_constraints") or {}
         soft_constraints = req.get("soft_constraints") or {}
-        explicit_dataset_ids = self._extract_explicit_dataset_identifiers(
-            req.get("asset_id"),
-            req.get("ee_id"),
-            req.get("retrieval_hint"),
-            *aliases,
-        )
+        declared_product_families = [
+            str(family).strip()
+            for family in allowed_product_families
+            if str(family).strip()
+        ]
+        if not declared_product_families and isinstance(frozen_constraints, dict):
+            # dataset_family 是作者显式声明的源族，必须真正参与检索与族过滤，
+            # 否则该字段只是一份没有消费者的死合同。整值不可识别时不做猜测：
+            # provider 字符串（如 "google earth engine"）不得升级成硬过滤条件。
+            dataset_family = frozen_constraints.get("dataset_family")
+            family_values = dataset_family if isinstance(dataset_family, list) else [dataset_family]
+            derived_product_families: List[str] = []
+            for family_value in family_values:
+                if not isinstance(family_value, str) or not family_value.strip():
+                    continue
+                normalized_families = extract_source_family_terms(family_value)
+                if not normalized_families:
+                    normalized_families = detect_source_families(family_value)
+                for normalized_family in normalized_families:
+                    if normalized_family not in derived_product_families:
+                        derived_product_families.append(normalized_family)
+            declared_product_families = derived_product_families
+        allowed_product_families = declared_product_families
+        excluded_asset_ids = [
+            str(item).strip()
+            for item in (dataset_info.get("excluded_asset_ids") or [])
+            if str(item or "").strip()
+        ]
+        excluded_asset_cf = {item.casefold() for item in excluded_asset_ids}
+        explicit_dataset_ids = [
+            item
+            for item in self._extract_explicit_dataset_identifiers(
+                req.get("asset_id"),
+                req.get("ee_id"),
+                req.get("retrieval_hint"),
+                *aliases,
+            )
+            if str(item or "").strip().casefold() not in excluded_asset_cf
+        ]
         retrieval_product_terms = self._extract_quoted_retrieval_terms(
             req.get("retrieval_hint")
         )
@@ -1923,6 +2063,7 @@ class ResourcesCheck_Agent(BaseAgent):
             "binding_notes": binding_notes,
             "aliases": [str(alias).strip() for alias in aliases if str(alias).strip()],
             "explicit_dataset_ids": explicit_dataset_ids,
+            "excluded_asset_ids": excluded_asset_ids,
             "retrieval_product_terms": retrieval_product_terms,
             "allowed_product_families": [
                 str(family).strip() for family in allowed_product_families if str(family).strip()
@@ -2181,10 +2322,22 @@ class ResourcesCheck_Agent(BaseAgent):
             retrieval_hint,
         )
         entry["constraint_report"] = dict(binding_decision.get("constraint_report", {}) or {})
-        semantic_failure = self._validate_requirement_identity_semantics(
-            intent=search_intent,
-            resolved_entry=entry,
-        )
+        excluded_asset_cf = {
+            str(item).strip().casefold()
+            for item in (
+                (search_intent.get("excluded_asset_ids") or [])
+                or (dataset_info.get("excluded_asset_ids") or [])
+            )
+            if str(item or "").strip()
+        }
+        entry_aid = str(entry.get("id") or entry.get("ee_id") or "").strip()
+        if excluded_asset_cf and entry_aid and entry_aid.casefold() in excluded_asset_cf:
+            semantic_failure: Optional[str] = f"excluded_rejected_asset:{entry_aid}"
+        else:
+            semantic_failure = self._validate_requirement_identity_semantics(
+                intent=search_intent,
+                resolved_entry=entry,
+            )
         if not semantic_failure:
             binding_notes = str(search_intent.get("binding_notes", "") or "").strip()
             if binding_notes:
@@ -2451,6 +2604,9 @@ class ResourcesCheck_Agent(BaseAgent):
                 if self._normalize_semantic_text(value)
             }
             if not candidate_values:
+                if dimension == "measure" and intent.get("defer_measure_review") is True:
+                    resolved_entry.setdefault("constraint_report", {})["pending_measure_review"] = sorted(normalized_required)
+                    continue
                 if explicit_id_matched:
                     continue
                 return (
@@ -3394,7 +3550,11 @@ class ResourcesCheck_Agent(BaseAgent):
             return False
         if str(probe_result.get("status", "")).strip().lower() != "fail":
             return False
+        if probe_result.get("transient"):
+            return True
         reason = str(probe_result.get("reason", "")).lower()
+        if reason.startswith(("http 408", "http 429", "http 5")):
+            return True
         if not reason:
             return False
         # GEE 语义错误（EEException）走 "GEE error:" 前缀，属确定性结论；

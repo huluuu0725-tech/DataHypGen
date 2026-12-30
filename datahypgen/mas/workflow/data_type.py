@@ -1021,7 +1021,8 @@ class ExecutionContract:
     若所有步骤均全部可达（score=1.0），则为 None。
     """
 
-    plan_dag_valid: bool = False
+    step_contract_valid: bool = False
+    plan_dag_valid: Optional[bool] = False
     """
     显式产物引用 DAG 校验结果。缺少校验结果时默认 fail-closed。
     """
@@ -1070,13 +1071,13 @@ class ExecutionContract:
     def can_proceed_to_analysis(self) -> tuple:
         """
         分析阶段入口检查。
-        数据绑定、工具可达性和计划 DAG 必须同时通过才能进入分析。
+        顺序计划在生成时校验步骤契约，显式 DAG 还须通过依赖校验。
         """
         if self.should_terminate:
             return False, f"[{self.terminal_rule}] {self.termination_reason}"
         if self.unavailable_tools:
             return False, f"Required tools unavailable: {self.unavailable_tools}"
-        if not self.plan_dag_valid:
+        if self.plan_dag_valid is not True and not (self.plan_dag_valid is None and self.step_contract_valid is True):
             return False, f"Task-plan DAG is invalid: {self.plan_dag_issues}"
         if self.tool_reachability_score < 0.6:
             return False, (
@@ -1131,6 +1132,7 @@ class ExecutionContract:
             "tool_reachability_score": self.tool_reachability_score,
             "implementation_compatibility_passed": self.implementation_compatibility_passed,
             "weakest_step_id": self.weakest_step_id,
+            "step_contract_valid": self.step_contract_valid,
             "plan_dag_valid": self.plan_dag_valid,
             "plan_dag_issues": self.plan_dag_issues,
             "should_terminate": self.should_terminate,
@@ -1162,6 +1164,7 @@ class ExecutionContract:
                 False,
             ),
             weakest_step_id=data.get("weakest_step_id"),
+            step_contract_valid=data.get("step_contract_valid") is True,
             plan_dag_valid=data["plan_dag_valid"],
             plan_dag_issues=data["plan_dag_issues"],
             should_terminate=data.get("should_terminate", False),
@@ -1359,6 +1362,8 @@ class PlanRefinementResult:
     generated_at: str = field(default_factory=lambda: datetime.now().isoformat())
     # ── semantic_refinement 专用（可选，默认空）──
     semantic_alignment_issues: List[Dict[str, Any]] = field(default_factory=list)
+    # ── 独立三项科学复核结果（measurement / test / rival；可选，默认空 dict）──
+    scientific_review: Dict[str, Any] = field(default_factory=dict)
 
     def validation_errors(self) -> List[str]:
         """Return field-level violations of the Refinement output contract."""
@@ -1526,6 +1531,38 @@ class PlanRefinementResult:
                     path=f"{item_path}.repair_constraints",
                     allow_empty=False,
                 )
+        if not isinstance(self.scientific_review, dict):
+            errors.append("scientific_review: must be an object")
+        elif self.scientific_review:
+            valid_verdicts = {"pass", "fail"}
+            valid_fidelities = {"preserved", "downgraded"}
+            valid_routes = {"none", "step_patch", "dataset_reselection", "both"}
+            has_failed_pillar = False
+            for pillar in ("measurement", "test", "rival"):
+                p_path = f"scientific_review.{pillar}"
+                entry = self.scientific_review.get(pillar)
+                if not isinstance(entry, dict):
+                    errors.append(f"{p_path}: must be an object")
+                    continue
+                if entry.get("verdict") not in valid_verdicts:
+                    errors.append(f"{p_path}.verdict: must be 'pass' or 'fail'")
+                if entry.get("claim_fidelity") not in valid_fidelities:
+                    errors.append(f"{p_path}.claim_fidelity: must be 'preserved' or 'downgraded'")
+                checked = entry.get("checked_step_ids")
+                if not isinstance(checked, list) or any(isinstance(v, bool) or not isinstance(v, int) for v in checked):
+                    errors.append(f"{p_path}.checked_step_ids: must be a list of integers")
+                if not is_non_empty_string(entry.get("bound_data_evidence")):
+                    errors.append(f"{p_path}.bound_data_evidence: must contain non-whitespace text")
+                if not is_non_empty_string(entry.get("finding")):
+                    errors.append(f"{p_path}.finding: must contain non-whitespace text")
+                if entry.get("route") not in valid_routes:
+                    errors.append(f"{p_path}.route: must be one of {sorted(valid_routes)}")
+                if entry.get("verdict") == "fail" or entry.get("claim_fidelity") == "downgraded":
+                    has_failed_pillar = True
+            if has_failed_pillar and (self.mode != "replan_feedback" or self.should_replan is not True):
+                errors.append(
+                    "scientific_review: failed or downgraded pillar requires mode=replan_feedback and should_replan=true"
+                )
         if not is_non_empty_string(self.generated_at):
             errors.append("generated_at: must contain non-whitespace text")
         if self.semantic_alignment_issues and not self.should_replan:
@@ -1546,7 +1583,7 @@ class PlanRefinementResult:
         return not self.validation_errors()
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        payload = {
             "mode": self.mode,
             "should_replan": self.should_replan,
             "feedback_summary": self.feedback_summary,
@@ -1558,11 +1595,15 @@ class PlanRefinementResult:
             "generated_at": self.generated_at,
             "semantic_alignment_issues": self.semantic_alignment_issues,
         }
+        if self.scientific_review:
+            payload["scientific_review"] = copy.deepcopy(self.scientific_review)
+        return payload
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "PlanRefinementResult":
         if not isinstance(data, dict):
             raise TypeError("PlanRefinementResult payload must be an object")
+        raw_sci = data.get("scientific_review")
         return cls(
             mode=data.get("mode"),
             should_replan=data.get("should_replan"),
@@ -1574,13 +1615,14 @@ class PlanRefinementResult:
             replan_round=data.get("replan_round"),
             generated_at=data.get("generated_at", datetime.now().isoformat()),
             semantic_alignment_issues=data.get("semantic_alignment_issues"),
+            scientific_review={} if raw_sci is None else raw_sci,
         )
 
 
 
 
 IDEA_QUALITY_SCORE_DECIMALS = 2
-IDEA_QUALITY_EVALUATION_VERSION = "idea_quality_v3"
+IDEA_QUALITY_EVALUATION_VERSION = "idea_quality_v3.1"
 IDEA_QUALITY_DIMENSIONS = (
     "realizability",
     "novelty",

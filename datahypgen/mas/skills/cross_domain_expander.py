@@ -59,8 +59,8 @@ DATASET PROFILE:
 RULES:
 - Derive domains from the variable's PHYSICAL MEANING, not from words already present in the profile, and not from any example appearing in these instructions.
 - Domains MUST span at least 3 distinct Earth system spheres (atmosphere, biosphere, hydrosphere, lithosphere, anthroposphere).
-- Exclude the dataset's own primary domain (do not propose combinations that merely stay inside the same research field).
-- `dataset_search_terms` name the OTHER domain's own data product — the thing you would have to obtain in order to study that domain. They MUST NOT contain this dataset's core variable term. A catalog query carrying this dataset's own variable name retrieves this dataset's field again, which is the one thing this axis is not for.
+- When the dataset has coarse temporal granularity (e.g., static, annual, or seasonal period labels without exact event dates) or coarse attribute granularity (e.g., binary/categorical mask without continuous physical intensity or severity), dedicate 1-2 axes to fine-grained granularity-bridging observations (such as daily event-timing/thermal series, sub-monthly moisture/weather drivers, or continuous spectral/flux intensity products, including within the same or adjacent sphere); dedicate the remaining axes to distinct external Earth system domains.
+- `dataset_search_terms` name the complementary or external data product — the thing you would have to obtain in order to bridge the granularity gap or study that domain. Never echo this dataset's own title verbatim.
 - Write each term the way that data product is titled in a catalog, not the way a research question is phrased: two to four words, the product type only. No research verbs (assess, control, validate, isolate), no qualifiers of resolution or period (high-resolution, annual, global, time-series), no words about what the data is for. Catalogs match on title and description tokens, so every extra word dilutes the signal. The transformation looks like:
     "annual crop water use to control for irrigation" -> "crop water use"
     "high-resolution nighttime lights as a proxy for economic activity" -> "nighttime lights"
@@ -201,7 +201,11 @@ class CrossDomainExpander:
             terms = axis.get("dataset_search_terms") or []
             clean, bad = [], []
             for term in terms:
-                hit = sorted(base_tokens & set(re.findall(r"[a-z]{3,}", str(term).lower())))
+                term_tokens = {
+                    tok for tok in re.findall(r"[a-z]{3,}", str(term).lower())
+                    if tok not in _BASE_VARIABLE_STOPWORDS
+                }
+                hit = sorted(base_tokens & term_tokens) if (term_tokens and term_tokens <= base_tokens) else []
                 (bad if hit else clean).append(term if not hit else {"term": term, "tokens": hit})
             if bad:
                 violations.append({

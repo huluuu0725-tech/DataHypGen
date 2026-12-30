@@ -9,7 +9,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional
 
 from .base_agent import AgentExecutionError, BaseAgent
-from .plan_utils import build_idea_dataset_context
+from .plan_utils import build_candidate_capability_summary, build_idea_dataset_context
 from datahypgen.prompts import IDEA_GENERATION_SYSTEM_PROMPT, build_idea_generation_prompt
 
 
@@ -82,58 +82,6 @@ IDEA_TYPE_LITERATURE_HINTS = {
         "casualties mortality social economic safety policy"
     ),
 }
-IDEA_CANDIDATE_CONTEXT_MIN = 8
-IDEA_CANDIDATE_CONTEXT_MAX = 12
-GROUNDING_SOURCE_ROLES = (
-    "base_dataset",
-    "observable_component",
-    "driver",
-    "human_activity",
-    "spatial_stratifier",
-    "validation_reference",
-)
-IDEA_TYPE_AXIS_PREFERENCES = {
-    "state_reconstruction": (
-        "observable_component",
-        "validation_reference",
-        "driver",
-        "spatial_stratifier",
-        "base_dataset",
-        "human_activity",
-    ),
-    "behavior_pattern": (
-        "base_dataset",
-        "spatial_stratifier",
-        "driver",
-        "observable_component",
-        "human_activity",
-        "validation_reference",
-    ),
-    "relationship_mechanism": (
-        "driver",
-        "human_activity",
-        "observable_component",
-        "spatial_stratifier",
-        "validation_reference",
-        "base_dataset",
-    ),
-    "anomaly_discrepancy": (
-        "validation_reference",
-        "base_dataset",
-        "spatial_stratifier",
-        "observable_component",
-        "driver",
-        "human_activity",
-    ),
-    "impact_assessment": (
-        "human_activity",
-        "spatial_stratifier",
-        "driver",
-        "observable_component",
-        "validation_reference",
-        "base_dataset",
-    ),
-}
 LITERATURE_STOPWORDS = frozenset({
     "about", "after", "again", "against", "also", "among", "and", "are", "based",
     "before", "being", "between", "both", "can", "could", "data", "dataset", "datasets",
@@ -160,88 +108,66 @@ class IdeaGenerationAgent(BaseAgent):
 
         dataset_info = context.get("dataset_info") or {}
         candidate_datasets = context.get("candidate_datasets") or []
+        capability_summary = build_candidate_capability_summary(
+            candidate_datasets,
+            dataset_info,
+        )
         composite_component_roles = self._composite_component_roles(dataset_info)
         # 跨领域方向直接进入 idea 生成上下文：仅靠 suggested_research_hooks 间接传导
         # 会被下游的 hooks[:5] 截断挤掉，导致多元化信号在本阶段丢失。
         cross_domain_axes = self._cross_domain_axes(context)
-        candidate_allocations, candidate_allocation_audit = self._allocate_candidate_contexts(
-            candidate_datasets
-        )
+        knowledge = context.get("domain_knowledge")
+        if knowledge is not None and not isinstance(knowledge, dict):
+            raise AgentExecutionError("context.domain_knowledge must be a dict when provided")
+        # Share the synthesis across directions, keeping raw survey records out of the prompt.
+        fields = ("background_summary", "clusters", "gaps", "suggestions")
+        synthesis = {key: knowledge[key] for key in fields if knowledge and knowledge.get(key)}
+        knowledge_json = self._json(synthesis) if synthesis else ""
+        idea_type_defs = IDEA_TYPES
         batches = await asyncio.gather(*[
             self._generate_type(
                 idea_type,
                 dataset_info,
                 context.get("literature_review") or [],
-                candidate_allocations[idea_type["idea_type"]],
                 cross_domain_axes,
                 composite_component_roles,
+                domain_knowledge_json=knowledge_json,
+                external_capability_summary=capability_summary,
             )
-            for idea_type in IDEA_TYPES
+            for idea_type in idea_type_defs
         ])
         candidates: List[Dict[str, Any]] = []
-        groundings_by_idea_id: Dict[str, List[Dict[str, str]]] = {}
         audit: List[Dict[str, Any]] = []
-        for definition, batch in zip(IDEA_TYPES, batches):
-            ideas, literature_selection, groundings, grounding_rejections = batch
+        for definition, batch in zip(idea_type_defs, batches):
+            ideas, literature_selection = batch
             if len(ideas) != self.ideas_per_type:
                 raise AgentExecutionError(
                     f"idea_type={definition['idea_type']} generated {len(ideas)} ideas; expected {self.ideas_per_type}"
                 )
             candidates.extend(ideas)
-            groundings_by_idea_id.update(groundings)
-            assigned_candidates = candidate_allocations[definition["idea_type"]]
             audit.append({
                 "idea_type": definition["idea_type"],
                 "generated_idea_count": len(ideas),
                 "idea_ids": [idea["idea_id"] for idea in ideas],
                 "literature_context_selection": literature_selection,
-                "candidate_context_selection": {
-                    "selected_count": len(assigned_candidates),
-                    "candidate_ids": [
-                        candidate["id"] for candidate in assigned_candidates
-                    ],
-                },
-                "idea_dataset_grounding": [
-                    {
-                        "idea_id": idea["idea_id"],
-                        "sources": copy.deepcopy(
-                            groundings_by_idea_id.get(idea["idea_id"], [])
-                        ),
-                    }
-                    for idea in ideas
-                ],
-                "rejected_idea_dataset_grounding": copy.deepcopy(grounding_rejections),
             })
 
         application_plans = [
-            self._application_entry(
-                idea,
-                index,
-                groundings_by_idea_id.get(idea["idea_id"], []),
-            )
+            self._application_entry(idea, index)
             for index, idea in enumerate(candidates)
         ]
         return {
             "idea_candidates": candidates,
-            "idea_dataset_grounding": [
-                {
-                    "idea_id": idea["idea_id"],
-                    "sources": copy.deepcopy(
-                        groundings_by_idea_id.get(idea["idea_id"], [])
-                    ),
-                }
-                for idea in candidates
-            ],
             "application_plans": application_plans,
             "planning_audit": {
-                "fixed_idea_types": copy.deepcopy(list(IDEA_TYPES)),
+                "fixed_idea_types": copy.deepcopy(list(idea_type_defs)),
                 "ideas_per_type": self.ideas_per_type,
                 "generated_idea_count": len(candidates),
                 "idea_generation_audit": audit,
-                "candidate_context_allocation": candidate_allocation_audit,
+                "external_capability_summary": copy.deepcopy(capability_summary),
             },
             "metadata": {
-                "idea_type_count": len(IDEA_TYPES),
+                "idea_type_count": len(idea_type_defs),
                 "ideas_per_type": self.ideas_per_type,
                 "application_count": len(application_plans),
             },
@@ -252,14 +178,14 @@ class IdeaGenerationAgent(BaseAgent):
         definition: Dict[str, str],
         dataset_info: Dict[str, Any],
         literature_review: List[Any],
-        candidate_datasets: Optional[List[Dict[str, Any]]] = None,
         cross_domain_axes: Optional[List[Dict[str, Any]]] = None,
         composite_component_roles: Optional[List[Dict[str, str]]] = None,
+        *,
+        domain_knowledge_json: str = "",
+        external_capability_summary: Optional[Dict[str, Any]] = None,
     ) -> tuple[
         List[Dict[str, Any]],
         Dict[str, Any],
-        Dict[str, List[Dict[str, str]]],
-        List[Dict[str, str]],
     ]:
         schema = self._schema(composite_component_roles)
         literature_context, literature_selection = self._select_literature_context(
@@ -274,13 +200,11 @@ class IdeaGenerationAgent(BaseAgent):
                 applicability=definition["applicability"],
                 ideas_per_type=self.ideas_per_type,
                 dataset_context_json=self._json(self._dataset_context(dataset_info)),
+                domain_knowledge_json=domain_knowledge_json,
                 literature_context_json=self._json(literature_context),
-                candidate_datasets_json=self._json([
-                    self._compact_candidate_card(candidate)
-                    for candidate in (candidate_datasets or [])
-                ]),
                 cross_domain_axes_json=self._json(cross_domain_axes or []),
                 composite_component_roles_json=self._json(composite_component_roles or []),
+                external_capability_summary_json=self._json(external_capability_summary or {}),
             ),
             system_prompt=IDEA_GENERATION_SYSTEM_PROMPT,
             schema=schema,
@@ -289,8 +213,6 @@ class IdeaGenerationAgent(BaseAgent):
         )
         raw_ideas = result.get("ideas", []) if isinstance(result, dict) else []
         ideas: List[Dict[str, Any]] = []
-        groundings: Dict[str, List[Dict[str, str]]] = {}
-        grounding_rejections: List[Dict[str, str]] = []
         for index, raw_idea in enumerate(raw_ideas):
             idea = self._normalize_idea(
                 raw_idea,
@@ -301,25 +223,7 @@ class IdeaGenerationAgent(BaseAgent):
             if not idea:
                 continue
             ideas.append(idea)
-            raw_grounding = (
-                raw_idea.get("idea_dataset_grounding", [])
-                if isinstance(raw_idea, dict)
-                else []
-            )
-            accepted, rejected = self._normalize_grounding(
-                raw_grounding,
-                candidate_datasets or [],
-                idea_id=idea["idea_id"],
-            )
-            groundings[idea["idea_id"]] = accepted
-            grounding_rejections.extend(rejected)
-        if grounding_rejections:
-            logger.warning(
-                "idea_type=%s dropped %d invalid grounding references",
-                definition["idea_type"],
-                len(grounding_rejections),
-            )
-        return ideas, literature_selection, groundings, grounding_rejections
+        return ideas, literature_selection
 
     @classmethod
     def _select_literature_context(
@@ -696,206 +600,10 @@ class IdeaGenerationAgent(BaseAgent):
             return 0.5
         return min(1.0, max(0.0, score / 10.0))
 
-    @staticmethod
-    def _candidate_final_score(candidate: Dict[str, Any]) -> float:
-        decision = candidate.get("binding_decision") or {}
-        try:
-            return float(decision.get("final_score", 0.0))
-        except (TypeError, ValueError):
-            return 0.0
-
-    @classmethod
-    def _allocate_candidate_contexts(
-        cls,
-        candidate_datasets: List[Dict[str, Any]],
-    ) -> tuple[Dict[str, List[Dict[str, Any]]], Dict[str, Any]]:
-        """Allocate 8-12 strong candidates per idea type while covering the batch pool."""
-        strong_pool: List[Dict[str, Any]] = []
-        seen_ids: set[str] = set()
-        for candidate in candidate_datasets:
-            if not isinstance(candidate, dict):
-                continue
-            candidate_id = str(candidate.get("id") or "").strip()
-            if (
-                not candidate_id
-                or candidate_id in seen_ids
-                or str(candidate.get("status") or "") != "resolved_strong"
-            ):
-                continue
-            seen_ids.add(candidate_id)
-            strong_pool.append(copy.deepcopy(candidate))
-
-        type_names = [definition["idea_type"] for definition in IDEA_TYPES]
-        allocations: Dict[str, List[Dict[str, Any]]] = {
-            idea_type: [] for idea_type in type_names
-        }
-        if not strong_pool:
-            return allocations, {
-                "pool_size": 0,
-                "covered_candidate_count": 0,
-                "per_type": {idea_type: [] for idea_type in type_names},
-            }
-
-        for index, candidate in enumerate(strong_pool):
-            allocations[type_names[index % len(type_names)]].append(candidate)
-
-        target_size = min(
-            IDEA_CANDIDATE_CONTEXT_MAX,
-            len(strong_pool),
-            max(IDEA_CANDIDATE_CONTEXT_MIN, math.ceil(len(strong_pool) / len(type_names))),
-        )
-        for idea_type in type_names:
-            preferences = IDEA_TYPE_AXIS_PREFERENCES[idea_type]
-            preference_rank = {axis: index for index, axis in enumerate(preferences)}
-
-            def rank(candidate: Dict[str, Any]) -> tuple[float, float, str]:
-                axes = candidate.get("retrieval_axes") or [candidate.get("retrieval_axis")]
-                axis_rank = min(
-                    (preference_rank.get(str(axis), len(preferences)) for axis in axes if axis),
-                    default=len(preferences),
-                )
-                return (
-                    -float(axis_rank),
-                    cls._candidate_final_score(candidate),
-                    str(candidate.get("id") or ""),
-                )
-
-            selected_ids = {candidate["id"] for candidate in allocations[idea_type]}
-            for candidate in sorted(strong_pool, key=rank, reverse=True):
-                if len(allocations[idea_type]) >= target_size:
-                    break
-                if candidate["id"] in selected_ids:
-                    continue
-                allocations[idea_type].append(copy.deepcopy(candidate))
-                selected_ids.add(candidate["id"])
-
-        covered_ids = {
-            candidate["id"]
-            for candidates in allocations.values()
-            for candidate in candidates
-        }
-        return allocations, {
-            "pool_size": len(strong_pool),
-            "covered_candidate_count": len(covered_ids),
-            "per_type": {
-                idea_type: [candidate["id"] for candidate in candidates]
-                for idea_type, candidates in allocations.items()
-            },
-        }
-
-    @staticmethod
-    def _compact_candidate_card(candidate: Dict[str, Any]) -> Dict[str, Any]:
-        card = {
-            field: copy.deepcopy(candidate[field])
-            for field in (
-                "id",
-                "title",
-                "status",
-                "retrieval_axes",
-                "product_family",
-                "observable",
-                "source",
-                "retrieval_channel",
-                "dataset_source",
-                "doi",
-                "parameters",
-                "data_url",
-                "metadata_url",
-                "is_collection",
-                "source_preference",
-                "naming_note",
-                "provider",
-                "type",
-            )
-            if candidate.get(field) not in (None, "", [], {})
-        }
-        detail = candidate.get("detail")
-        if candidate.get("dataset_source") == "PANGAEA":
-            card["relations"] = copy.deepcopy(candidate.get("relations", [])[:12])
-            card["relation_count"] = len(candidate.get("relations", []))
-        if isinstance(detail, dict):
-            compact_detail = {
-                field: copy.deepcopy(detail[field])
-                for field in (
-                    "detail_source",
-                    "gsd",
-                    "cadence",
-                    "temporal_extent",
-                    "spatial_extent",
-                )
-                if detail.get(field) not in (None, "", [], {})
-            }
-            description = str(detail.get("description") or "").strip()
-            if description:
-                compact_detail["description"] = description[:600]
-            bands = detail.get("bands")
-            if isinstance(bands, list) and bands:
-                compact_detail["bands"] = copy.deepcopy(bands[:8])
-            if compact_detail:
-                card["detail"] = compact_detail
-        return card
-
-    @staticmethod
-    def _normalize_grounding(
-        raw_grounding: Any,
-        assigned_candidates: List[Dict[str, Any]],
-        *,
-        idea_id: str,
-    ) -> tuple[List[Dict[str, str]], List[Dict[str, str]]]:
-        """校验 grounding 引用，返回 (已接受, 已拒绝)。
-
-        grounding 是 provenance 侧车，不是执行合同：StepPlan 的 `required_datasets`
-        才是。一条幻觉的 candidate_id 不应该连坐整批生成——这个函数在 `_call_model`
-        之后运行，抛错拿不到模型层重试，会让五类共 `5 * ideas_per_type` 条 idea 全部
-        作废。因此非法引用逐条丢弃并记入审计，idea 语义本身保持不变。
-        """
-        assigned_by_id = {
-            str(candidate.get("id") or ""): candidate
-            for candidate in assigned_candidates
-            if isinstance(candidate, dict) and str(candidate.get("id") or "")
-        }
-        normalized: List[Dict[str, str]] = []
-        rejected: List[Dict[str, str]] = []
-        seen_ids: set[str] = set()
-
-        def reject(candidate_id: str, source_role: str, reason: str) -> None:
-            rejected.append({
-                "idea_id": idea_id,
-                "candidate_id": candidate_id,
-                "source_role": source_role,
-                "reason": reason,
-            })
-
-        if not isinstance(raw_grounding, list):
-            reject("", "", "grounding_not_a_list")
-            return normalized, rejected
-
-        for item in raw_grounding:
-            if not isinstance(item, dict):
-                reject("", "", "entry_not_an_object")
-                continue
-            candidate_id = str(item.get("candidate_id") or "").strip()
-            source_role = str(item.get("source_role") or "").strip()
-            if candidate_id not in assigned_by_id:
-                reject(candidate_id, source_role, "candidate_not_assigned_to_idea_type")
-                continue
-            if str(assigned_by_id[candidate_id].get("status") or "") != "resolved_strong":
-                reject(candidate_id, source_role, "candidate_not_resolved_strong")
-                continue
-            if source_role not in GROUNDING_SOURCE_ROLES:
-                reject(candidate_id, source_role, "invalid_source_role")
-                continue
-            if candidate_id in seen_ids:
-                continue
-            seen_ids.add(candidate_id)
-            normalized.append({
-                "candidate_id": candidate_id,
-                "source_role": source_role,
-            })
-        return normalized, rejected
-
     def _schema(self, composite_component_roles: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
-        text = {"type": "string", "maxLength": 400}
+        text = {"type": "string", "maxLength": 480}
+        cf_text = {"type": "string", "minLength": 1, "maxLength": 2880}
+        boundary_text = {"type": "string", "maxLength": 720}
         schema = {
             "type": "object",
             "additionalProperties": False,
@@ -910,22 +618,6 @@ class IdeaGenerationAgent(BaseAgent):
                         "properties": {
                             "idea_id": {"type": "string", "maxLength": 200},
                             "idea_type": {"type": "string", "maxLength": 200},
-                            "idea_dataset_grounding": {
-                                "type": "array",
-                                "maxItems": 6,
-                                "items": {
-                                    "type": "object",
-                                    "additionalProperties": False,
-                                    "properties": {
-                                        "candidate_id": {"type": "string", "maxLength": 300},
-                                        "source_role": {
-                                            "type": "string",
-                                            "enum": list(GROUNDING_SOURCE_ROLES),
-                                        },
-                                    },
-                                    "required": ["candidate_id", "source_role"],
-                                },
-                            },
                             "knowledge_anchor_and_motivation": {
                                 "type": "object", "additionalProperties": False,
                                 "properties": {"macro_phenomenon": text, "research_motivation": text},
@@ -949,8 +641,12 @@ class IdeaGenerationAgent(BaseAgent):
                             "research_question": text,
                             "core_hypothesis": {
                                 "type": "object", "additionalProperties": False,
-                                "properties": {"directional_statement": text, "proxy_or_inference_claim": text},
-                                "required": ["directional_statement", "proxy_or_inference_claim"],
+                                "properties": {
+                                    "directional_statement": text,
+                                    "competing_prediction": {"type": "string", "minLength": 1, "maxLength": 400},
+                                    "proxy_or_inference_claim": text,
+                                },
+                                "required": ["directional_statement", "competing_prediction", "proxy_or_inference_claim"],
                             },
                             "theoretical_mechanism": {
                                 "type": "object", "additionalProperties": False,
@@ -963,9 +659,9 @@ class IdeaGenerationAgent(BaseAgent):
                             "computability_and_falsifiability": {
                                 "type": "object", "additionalProperties": False,
                                 "properties": {
-                                    "observable_variable": text,
-                                    "mechanism_relevant_contrast": text,
-                                    "falsification_condition": text,
+                                    "observable_variable": cf_text,
+                                    "mechanism_relevant_contrast": cf_text,
+                                    "falsification_condition": cf_text,
                                 },
                                 "required": [
                                     "observable_variable",
@@ -976,17 +672,18 @@ class IdeaGenerationAgent(BaseAgent):
                             "novelty_constraints_and_value": {
                                 "type": "object", "additionalProperties": False,
                                 "properties": {
+                                    "if_supported": {"type": "string", "minLength": 1, "maxLength": 480},
+                                    "if_falsified": {"type": "string", "minLength": 1, "maxLength": 480},
                                     "system_value": text,
-                                    "applicability_boundaries": {"type": "array", "maxItems": 3, "items": text},
+                                    "applicability_boundaries": {"type": "array", "maxItems": 4, "items": boundary_text},
                                 },
-                                "required": ["system_value", "applicability_boundaries"],
+                                "required": ["system_value", "if_supported", "if_falsified", "applicability_boundaries"],
                             },
                         },
                         "required": [
                             "idea_id", "idea_type", "knowledge_anchor_and_motivation", "data_synergy_and_gap",
                             "research_question", "core_hypothesis", "theoretical_mechanism",
                             "computability_and_falsifiability", "novelty_constraints_and_value",
-                            "idea_dataset_grounding",
                         ],
                     },
                 },
@@ -1026,6 +723,17 @@ class IdeaGenerationAgent(BaseAgent):
     ) -> Dict[str, Any]:
         if not isinstance(raw, dict) or not str(raw.get("research_question") or "").strip():
             return {}
+        for group, fields in (
+            ("core_hypothesis", ("competing_prediction",)),
+            ("computability_and_falsifiability", ("mechanism_relevant_contrast",)),
+            ("novelty_constraints_and_value", ("if_supported", "if_falsified")),
+        ):
+            section = raw.get(group)
+            if not isinstance(section, dict) or any(
+                not isinstance(section.get(field), str) or not section[field].strip()
+                for field in fields
+            ):
+                return {}
         idea = copy.deepcopy(raw)
         idea.pop("idea_dataset_grounding", None)
         required_roles = {
@@ -1052,7 +760,6 @@ class IdeaGenerationAgent(BaseAgent):
     def _application_entry(
         idea: Dict[str, Any],
         index: int,
-        grounding: Optional[List[Dict[str, str]]] = None,
     ) -> Dict[str, Any]:
         return {
             "idea_id": idea["idea_id"],
@@ -1060,7 +767,6 @@ class IdeaGenerationAgent(BaseAgent):
             "priority": index + 1,
             "idea_candidate": copy.deepcopy(idea),
             "idea_candidates": [copy.deepcopy(idea)],
-            "idea_dataset_grounding": copy.deepcopy(grounding or []),
         }
 
     @staticmethod

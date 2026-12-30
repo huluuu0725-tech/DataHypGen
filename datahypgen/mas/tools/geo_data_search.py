@@ -6,29 +6,35 @@ import os
 import re
 import time
 from html import unescape
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit, quote
 from urllib.request import getproxies, proxy_bypass
 
 import aiohttp
+from bs4 import BeautifulSoup
 from aiohttp_socks import ProxyConnector
 from shapely.geometry import shape, box, mapping
 
-from .dataset_detail_enricher import DatasetDetailEnricher
+from .dataset_detail_enricher import DatasetDetailEnricher, band_metadata, catalog_bands, relevant_bands, verified_observation
 from .dataset_index_db_client import DatasetIndexDBClient
-from .dataset_source_clients import query_nasa_cmr, query_planetary_computer
+from .dataset_source_clients import query_nasa_cmr, query_planetary_computer, resolve_nasa_cmr_stac_url
 from .pangaea_client import search_pangaea
 from .dataset_resolution_semantics import (
     FROZEN_IDENTITY_MATCH_ALL,
+    check_physical_quantity_closure,
     classify_temporal_coverage,
+    annual_band_cadence,
     classify_temporal_resolution,
     classify_region_match,
     detect_family_matches,
+    detect_source_families,
     detect_theme_match,
     detect_type_match,
     expand_query_synonyms,
     extract_region_terms,
+    frozen_identity_core_matches,
+    frozen_identity_text,
     infer_product_families,
     infer_theme,
     normalize_frozen_identity_dimension,
@@ -97,6 +103,36 @@ SOURCE_DEFAULT_ASSET_TYPE: Dict[str, str] = {
 # 走 Earth Engine 运行时的源。只有这两个源的 asset 能用 ee.Image / ee.ImageCollection
 # 构造，其余源的 type 虽借用了同一套词汇，却必须走各自的客户端。
 GEE_CATALOG_SOURCES = frozenset({"GEE_OFFICIAL", "GEE_COMMUNITY"})
+
+# 需求声明里的 modality 是资产形态的唯一权威来源。查询词描述的是变量或方法
+# （"boundaries"、"time series"），不是资产形态——MTBS 需求名含 boundaries
+# 曾把"要 dNBR 栅格"推断成"要 table"，从而接受了一张没有 dNBR 波段的边界表。
+MODALITY_EXPECTED_DATA_TYPES: Dict[str, tuple] = {
+    "raster": ("image", "image_collection"),
+    "raster_timeseries": ("image", "image_collection"),
+    "raster_time_series": ("image", "image_collection"),
+    "remote_sensing": ("image", "image_collection"),
+    "image": ("image",),
+    "image_collection": ("image_collection",),
+    "tabular": ("table", "bigquery_table", "table_collection"),
+    "table": ("table", "bigquery_table", "table_collection"),
+    "in_situ": ("table", "bigquery_table", "table_collection"),
+    "vector": ("table", "table_collection"),
+    "vector_raster": (
+        "image",
+        "image_collection",
+        "table",
+        "bigquery_table",
+        "table_collection",
+    ),
+    "tabular_or_raster": (
+        "image",
+        "image_collection",
+        "table",
+        "bigquery_table",
+        "table_collection",
+    ),
+}
 
 # ---------------------------------------------------------------------------
 # 方向 3：高频数据集 alias 索引
@@ -266,6 +302,7 @@ class GeoDataSearch:
         self._online_gee_catalog_cache: Dict[str, List[GeoFeature]] = {}
         self._online_gee_catalog_last_failure_at: Optional[float] = None
         self._dataset_detail_enricher = DatasetDetailEnricher()
+        self._official_band_tables = {}
         geo_settings = self._load_geo_data_search_settings()
         self.region_hard_filter = bool(geo_settings.get("region_hard_filter", True))
         self.time_hard_filter = bool(geo_settings.get("time_hard_filter", True))
@@ -288,6 +325,13 @@ class GeoDataSearch:
         self.online_gee_catalog_timeout_seconds = int(
             geo_settings.get("online_gee_catalog_timeout_seconds", 20) or 20
         )
+        self.online_gee_catalog_failure_ttl_seconds = int(
+            geo_settings.get("online_gee_catalog_failure_ttl_seconds", 300) or 300
+        )
+        self.online_pangaea_failure_ttl_seconds = int(
+            geo_settings.get("online_pangaea_failure_ttl_seconds", 300) or 300
+        )
+        self._pangaea_last_failure_at: Optional[float] = None
 
     @property
     def db_client(self) -> Optional[DatasetIndexDBClient]:
@@ -310,9 +354,6 @@ class GeoDataSearch:
             except Exception as e:
                 logger.warning(f"Failed to initialize database client: {e}. Falling back to JSON file.")
         return self._db_client
-        self.online_gee_catalog_failure_ttl_seconds = int(
-            geo_settings.get("online_gee_catalog_failure_ttl_seconds", 300) or 300
-        )
 
     def _format_exception_for_log(self, exc: Exception) -> str:
         exc_type = type(exc).__name__
@@ -1084,6 +1125,240 @@ class GeoDataSearch:
         self._online_gee_catalog_last_failure_at = None
         return features
 
+    @staticmethod
+    def _parse_community_asset_metadata(html, asset_id):
+        soup = BeautifulSoup(html, "html.parser")
+        article = soup.select_one("article.md-content__inner")
+        if article is None:
+            return {}
+        snippets = [code.get_text() for code in article.select("pre code")]
+        asset_pattern = r"""ee\.(?:ImageCollection|Image|FeatureCollection)\(\s*['"]([^'"]+)['"]"""
+        cited_ids = {
+            match for snippet in snippets
+            for match in re.findall(asset_pattern, snippet)
+        }
+        if asset_id not in cited_ids:
+            return {}
+        paragraphs = [paragraph.get_text(" ", strip=True) for paragraph in article.select("p")]
+        description = "\n".join(paragraphs)[:6000]
+        metadata = {
+            "asset_id": asset_id,
+            "description": description,
+            "code_examples": [snippet for snippet in snippets if asset_id in snippet][:2],
+            "metadata_kind": "community_documentation",
+        }
+        return {"id": asset_id, "online_metadata": metadata}
+
+    @staticmethod
+    def _parse_taginfo_metadata(payload, asset_id):
+        if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+            return {}
+        statistics = payload["data"]
+        if not statistics or any(
+            not isinstance(row, dict) or not isinstance(row.get("type"), str)
+            or not isinstance(row.get("count"), int) or isinstance(row["count"], bool)
+            or row["count"] < 0
+            for row in statistics
+        ):
+            return {}
+        return {
+            "id": asset_id,
+            "online_metadata": {
+                "asset_id": asset_id,
+                "metadata_kind": "taginfo_key_statistics",
+                "statistics": statistics,
+                "data_until": payload.get("data_until"),
+            },
+        }
+
+    @staticmethod
+    def _official_bands(html, asset_id):
+        """Read the product's Bands table, never example scripts or sibling products."""
+        soup = BeautifulSoup(html, "html.parser")
+        identity = re.compile(r"""ee\.(?:ImageCollection|Image)\(\s*['"]([^'"]+)['"]\s*\)""")
+        if not any(m and m[1] == asset_id for m in (
+            identity.fullmatch(code.get_text(strip=True)) for code in soup.select("code")
+            if not code.find_parent("pre")
+        )):
+            return []
+        heading = soup.select_one("#bands")
+        table = heading.find_next(["table", "h2", "h3"]) if heading else None
+        if not table or table.name != "table":
+            return []
+        headers = [x.get_text(strip=True).lower() for x in table.select("tr:first-child th")]
+        if not headers or headers[0] != "name":
+            return []
+        bands = []
+        for row in table.select("tr"):
+            cells = row.find_all("td", recursive=False)
+            if len(cells) != len(headers):
+                continue
+            values = dict(zip(headers, (cell.get_text(" ", strip=True) for cell in cells)))
+            name = values["name"]
+            if re.fullmatch(r"[\w.-]+", name):
+                bands.append({"name": name, "unit": values.get("units", "")})
+        return bands
+
+    async def official_band_table(self, asset):
+        """Fetch once per official asset for both discovery and strict revalidation."""
+        if not asset or not re.fullmatch(r"[\w./-]+", asset):
+            return {"asset_id": asset, "fields": [], "status": "rejected", "reason": "invalid_asset_id"}, []
+        slug = DatasetDetailEnricher.official_filename(asset)[:-5]
+        url = f"https://developers.google.com/earth-engine/datasets/catalog/{slug}?hl=en"
+        lookup = {"asset_id": asset, "url": url, "fields": [], "status": "no_evidence"}
+        if asset not in self._official_band_tables:
+            try:
+                timeout = aiohttp.ClientTimeout(total=self.online_gee_catalog_timeout_seconds)
+                async with aiohttp.ClientSession(**self._online_gee_session_kwargs()) as session:
+                    async with session.get(url, timeout=timeout, allow_redirects=False) as response:
+                        response.raise_for_status()
+                        bands = self._official_bands(await response.text(), asset)
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+                lookup.update(status="error", reason=str(exc))
+                return lookup, []
+            self._official_band_tables[asset] = (url, bands)
+        if not self._official_band_tables[asset][1]:
+            return lookup, []
+        lookup.update(status="supplemented", fields=["bands"])
+        return lookup, self._official_band_tables[asset][1]
+
+    async def _supplement_native_fields(self, intent, result):
+        """Resolve missing official field metadata and rerun the same strict checks."""
+        feature = result.get("candidate")
+        decision = result.get("binding_decision") or {}
+        reasons = decision.get("blocking_reasons") or []
+        pending = (decision.get("constraint_report") or {}).get("pending_measure_review")
+        if not feature or not (reasons or pending) or not all(
+            reason.startswith(("frozen_observable_unverified:", "frozen_measure_unverified:",
+                               "frozen_entity_unverified:")) for reason in reasons
+        ):
+            return result
+        source = str(feature.properties.get("source") or feature.source).split(":", 1)[0]
+        asset = self._feature_asset_id(feature)
+        if source != "GEE_OFFICIAL" or not asset:
+            return result
+        # A short local sample is not evidence that the product has no more bands.
+        lookup, rows = await self.official_band_table(asset)
+        if not rows:
+            return {**result, "asset_metadata_lookup": lookup}
+        candidate = self._normalize_local_candidate(feature)
+        normalized = self._build_local_resolution_intent(intent)
+        flags = result.get("confidence_flags") or {}
+        if flags.get("direct_match"):
+            checked = self._build_direct_resolution_result(normalized, feature, candidate, dict(flags))
+        else:
+            checked = self._resolve_gee_dataset_from_candidates(normalized, [candidate])
+        return {**checked, "asset_metadata_lookup": lookup}
+
+    async def supplement_asset_metadata(self, intent, result):
+        """Fetch missing binding evidence for the selected STAC collection."""
+        result = await self._supplement_native_fields(intent, result)
+        feature = result.get("candidate")
+        report = (result.get("binding_decision") or {}).get("constraint_report") or {}
+        need_extent = report.get("temporal_coverage_match") == "unverified"
+        need_cadence = report.get("temporal_resolution_match") == "unverified"
+        need_bbox = report.get("region_match") == "unspecified" and "global_coverage_unverified" in (
+            result.get("binding_decision") or {}
+        ).get("verification_gaps", [])
+        if feature is None or not (need_extent or need_cadence or need_bbox):
+            return result
+        props = feature.properties
+        url = props.get("stac_url") or props.get("docs")
+        asset_id = self._feature_asset_id(feature)
+        source = str(props.get("source") or feature.source).split(":", 1)[0]
+        if source in {"NASA_CMR", "NASA_CMR_ONLINE"} and (
+            not url or "/stac/ALL/" in url
+        ):
+            resolved_url = await resolve_nasa_cmr_stac_url(asset_id)
+            url = resolved_url.get("stac_url")
+        if source == "OSM_TAGINFO":
+            url = "https://taginfo.openstreetmap.org/api/4/key/stats?key=" + quote(asset_id, safe="")
+        lookup = {"asset_id": asset_id, "url": url, "status": "unavailable", "fields": []}
+        audited = {**result, "asset_metadata_lookup": lookup}
+        allowed = (
+            "https://storage.googleapis.com/earthengine-stac/catalog/",
+            "https://planetarycomputer.microsoft.com/api/stac/v1/collections/",
+            "https://cmr.earthdata.nasa.gov/stac/",
+            "https://earth-search.aws.element84.com/v1/collections/",
+            "https://gee-community-catalog.org/projects/",
+            "https://taginfo.openstreetmap.org/api/4/key/stats?",
+        )
+        if not isinstance(url, str) or not url.startswith(allowed):
+            lookup["reason"] = "no_supported_asset_metadata_url"
+            return audited
+        try:
+            timeout = aiohttp.ClientTimeout(total=self.online_gee_catalog_timeout_seconds)
+            async with aiohttp.ClientSession(**self._online_gee_session_kwargs()) as session:
+                async with session.get(url, timeout=timeout, allow_redirects=False) as response:
+                    response.raise_for_status()
+                    if source == "GEE_COMMUNITY":
+                        record = self._parse_community_asset_metadata(await response.text(), asset_id)
+                    elif source == "OSM_TAGINFO":
+                        record = self._parse_taginfo_metadata(await response.json(content_type=None), asset_id)
+                    else:
+                        record = await response.json(content_type=None)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+            lookup.update(status="error", reason=str(exc))
+            logger.warning("Asset metadata lookup failed for %s: %s", asset_id, exc)
+            return audited
+        if not isinstance(record, dict) or record.get("id") != asset_id:
+            lookup.update(status="rejected", reason="asset_identity_mismatch")
+            return audited
+        updates = {}
+        if record.get("online_metadata"):
+            updates["online_metadata"] = {**record["online_metadata"], "source_url": url}
+            if record["online_metadata"].get("description"):
+                updates["description"] = record["online_metadata"]["description"]
+        extent = record.get("extent")
+        temporal = extent.get("temporal") if isinstance(extent, dict) else None
+        intervals = temporal.get("interval") if isinstance(temporal, dict) else None
+        if need_extent and isinstance(intervals, list) and len(intervals) == 1:
+            interval = intervals[0]
+            if (
+                isinstance(interval, list) and len(interval) == 2
+                and isinstance(interval[0], str)
+                and (interval[1] is None or isinstance(interval[1], str))
+            ):
+                coverage = normalize_temporal_coverage({"start": interval[0], "end": interval[1] or "present"})
+                if coverage:
+                    updates.update(temporal_extent=interval, start_date=interval[0], end_date=interval[1] or "present")
+        cadence = normalize_temporal_resolution(record.get("gee:interval"))
+        if need_cadence and cadence:
+            updates["cadence"] = cadence
+        spatial = extent.get("spatial") if isinstance(extent, dict) else None
+        boxes = spatial.get("bbox") if isinstance(spatial, dict) else None
+        if need_bbox and isinstance(boxes, list) and len(boxes) == 1:
+            bbox = boxes[0]
+            if (
+                isinstance(bbox, list) and len(bbox) == 4
+                and all(isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) for value in bbox)
+                and -180 <= bbox[0] <= bbox[2] <= 180
+                and -90 <= bbox[1] <= bbox[3] <= 90
+            ):
+                updates["bbox"] = bbox
+        lookup.update(status="no_evidence", fields=sorted(updates))
+        if not updates:
+            return audited
+        lookup["status"] = "supplemented"
+        enriched = replace(feature, properties={**props, **updates, "asset_metadata_lookup": lookup})
+        candidate = self._normalize_local_candidate(enriched)
+        candidate["detail"] = dict(candidate["detail"])
+        # Keep the fetched evidence through both direct and ranked evaluation.
+        if "temporal_extent" in updates:
+            candidate["temporal_coverage"] = coverage
+            candidate["detail"]["temporal_extent"] = updates["temporal_extent"]
+        if "cadence" in updates:
+            candidate["temporal_resolution"] = cadence
+            candidate["detail"]["cadence"] = cadence
+        normalized = self._build_local_resolution_intent(intent)
+        if result.get("confidence_flags", {}).get("direct_match"):
+            flags = dict(result["confidence_flags"])
+            refreshed = self._build_direct_resolution_result(normalized, enriched, candidate, flags)
+        else:
+            refreshed = self._resolve_gee_dataset_from_candidates(normalized, [candidate])
+        refreshed["asset_metadata_lookup"] = lookup
+        return refreshed
+
     async def resolve_online_dataset(self, intent) -> Dict[str, Any]:
         """在线检索数据集，支持 GEE、NASA_CMR、PLANETARY_COMPUTER。"""
         normalized_intent = self._build_local_resolution_intent(intent)
@@ -1114,8 +1389,15 @@ class GeoDataSearch:
         return ranked
 
     def _resolve_exact_pangaea_candidate(self, intent, candidates):
+        excluded = {
+            str(item).strip().casefold()
+            for item in (intent.get("excluded_asset_ids") or [])
+            if str(item or "").strip()
+        }
         query = " ".join([str(intent.get("query_text", "")), *self._extract_probe_identity_ids(intent)])
         for candidate in candidates:
+            if excluded and str(candidate.get("id") or "").strip().casefold() in excluded:
+                continue
             feature = candidate["feature"]
             props = feature.properties
             if props.get("source") != "PANGAEA":
@@ -1195,12 +1477,42 @@ class GeoDataSearch:
         )[: max(1, int(normalized_intent["search_k"]))]
 
     async def _search_pangaea_online(self, query: str, bbox=None) -> List[GeoFeature]:
-        records = await search_pangaea(query, limit=5, bbox=bbox)
+        # PANGAEA 只索引自有 DOI/标题语料，GEE 资产 id 与 URL 在它那里没有对应检索空间，
+        # 实测只会换来 500，故这类 query 不发。
+        if re.match(r"^(?:GEE:|External:|https?://)", query.strip(), re.I):
+            return []
+        if (
+            self.cache_enabled
+            and self._pangaea_last_failure_at is not None
+            and self.online_pangaea_failure_ttl_seconds > 0
+        ):
+            elapsed = time.time() - self._pangaea_last_failure_at
+            if elapsed < self.online_pangaea_failure_ttl_seconds:
+                logger.info(
+                    "Skipping PANGAEA search due to recent failure: "
+                    "elapsed_seconds=%.1f failure_ttl_seconds=%s",
+                    elapsed,
+                    self.online_pangaea_failure_ttl_seconds,
+                )
+                return []
+        try:
+            records = await search_pangaea(query, limit=5, bbox=bbox)
+        except Exception as e:
+            # 主机不可达时逐个 query 重试只是重复超时；记一次失败后按 TTL 退避，
+            # 让"外部源不可达"以单条告警暴露，而不是淹没在每条 query 的报错里。
+            self._pangaea_last_failure_at = time.time()
+            logger.warning(
+                "PANGAEA search failed: error=%s query=%s",
+                self._format_exception_for_log(e),
+                query,
+            )
+            return []
+        self._pangaea_last_failure_at = None
         features = []
         for record in records:
             feature = self._normalize_catalog_record(record)
             if feature is not None:
-                for key in ("doi", "relations", "parameters", "metadata_url", "data_url", "is_collection", "access_note", "distributions", "conditions_of_access", "is_accessible_for_free", "collected_start", "collected_end"):
+                for key in ("doi", "relations", "parameters", "metadata_url", "data_url", "is_collection", "access_note", "distributions", "conditions_of_access", "is_accessible_for_free", "collected_start", "collected_end", "metadata_degraded"):
                     feature.properties[key] = record.get(key)
                 if record.get("bbox") is not None:
                     feature.geometry = mapping(box(*record["bbox"]))
@@ -1685,6 +1997,16 @@ class GeoDataSearch:
             "expression": f'{ee_ctor}("{ee_id}")',
         }
 
+    def resolve_selected_product(self, intent, asset):
+        """Validate exactly the catalog record chosen during observation discovery."""
+        normalized = self._build_local_resolution_intent(dict(intent, query_text=asset))
+        result = self._resolve_by_exact_catalog_id(normalized, selected_id=asset)
+        if result is not None:
+            return result
+        return {"status": "unresolved_real_missing", "candidate": None,
+                "top_candidates": [], "reasons": ["selected_product_not_in_catalog"],
+                "frozen_constraints_satisfied": False}
+
     def resolve_local_dataset(self, intent) -> Dict[str, Any]:
         normalized_intent = self._build_local_resolution_intent(intent)
         # 改法①：精确 catalog id 优先于 alias 查表。
@@ -1823,6 +2145,12 @@ class GeoDataSearch:
         candidate_id_cf = candidate_id.casefold()
         if candidate_id_cf == raw_query_cf:
             return True
+        if "/" in raw_query and "/" in candidate_id:
+            # Preserve path and version boundaries, including sibling assets with a shared prefix.
+            return bool(re.search(
+                rf"(?<![a-z0-9_./-]){re.escape(candidate_id)}(?![a-z0-9_/-]|[.][a-z0-9])",
+                raw_query, re.IGNORECASE,
+            ))
         if normalized_id == normalized_query:
             return True
         if f" {normalized_id} " in f" {normalized_query} ":
@@ -1834,16 +2162,22 @@ class GeoDataSearch:
         self,
         normalized_intent: Dict[str, Any],
         probe_ids: Optional[List[str]] = None,
+        selected_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         raw_query = str(normalized_intent.get("query_text") or "").strip()
         if not raw_query:
             return None
 
+        excluded_set = {
+            str(item).strip().casefold()
+            for item in (normalized_intent.get("excluded_asset_ids") or [])
+            if str(item or "").strip()
+        }
         probe_set = {
             str(item).strip().casefold()
             for item in (probe_ids or [])
             if str(item or "").strip()
-        }
+        } - excluded_set
         normalized_query = self._normalize_match_text(raw_query)
         for feature in self._load_catalog():
             props = feature.properties or {}
@@ -1852,8 +2186,12 @@ class GeoDataSearch:
                 str(props.get("ee_id") or "").strip(),
                 str(feature.feature_id or "").strip(),
             ]
+            if excluded_set and any(cid and cid.casefold() in excluded_set for cid in candidate_ids):
+                continue
 
             def _candidate_matches(candidate_id: str) -> bool:
+                if selected_id is not None:
+                    return candidate_id == selected_id == next(filter(None, candidate_ids), None)
                 if not candidate_id:
                     return False
                 if probe_set and candidate_id.casefold() in probe_set:
@@ -1896,10 +2234,17 @@ class GeoDataSearch:
             return None
         normalized_q = self._normalize_match_text(raw_query)
 
+        excluded_set = {
+            str(item).strip().casefold()
+            for item in (normalized_intent.get("excluded_asset_ids") or [])
+            if str(item or "").strip()
+        }
         # 找命中最长 alias（避免短 key 误匹配）
         best_key: Optional[str] = None
         best_catalog_id: Optional[str] = None
         for alias_key, catalog_id in GEE_DATASET_ALIAS_INDEX.items():
+            if excluded_set and str(catalog_id).strip().casefold() in excluded_set:
+                continue
             norm_key = self._normalize_match_text(alias_key)
             if not norm_key:
                 continue
@@ -2131,6 +2476,8 @@ class GeoDataSearch:
             blocking = set(decision.get("blocking_reasons") or [])
             if candidate.get("candidate_type") != "image_collection":
                 continue
+            if "physical_quantity_semantic_mismatch_hard" in blocking:
+                continue
             if "temporal_coverage_incomplete" not in blocking:
                 continue
             if not report.get("type_match", False):
@@ -2273,13 +2620,13 @@ class GeoDataSearch:
             query_text,
             explicit_region=raw_intent.get("explicit_region"),
         )
-        expected_data_types: List[str] = []
-        if "time series" in normalized_query:
-            expected_data_types = ["image_collection"]
-        elif any(term in normalized_query for term in ["mosaic", "mosaics", "classification", "land cover", "dem", "ndvi"]):
-            expected_data_types = ["image", "image_collection"]
-        elif any(term in normalized_query for term in ["boundary", "boundaries", "footprint", "footprints", "locations"]):
-            expected_data_types = ["table"]
+        declared_data_types = raw_intent.get("expected_data_types") or []
+        if isinstance(declared_data_types, str):
+            declared_data_types = [declared_data_types]
+        modality = str(raw_intent.get("modality") or "").strip().lower()
+        expected_data_types: List[str] = list(declared_data_types) or list(
+            MODALITY_EXPECTED_DATA_TYPES.get(modality, ())
+        )
 
         time_terms: List[str] = []
         if "time series" in normalized_query:
@@ -2293,6 +2640,18 @@ class GeoDataSearch:
             if any(signature in normalized_query for signature in signatures):
                 time_terms.append(label)
 
+        excluded_asset_ids = [
+            str(item).strip()
+            for item in (raw_intent.get("excluded_asset_ids") or [])
+            if str(item or "").strip()
+        ]
+        excluded_asset_cf = {item.casefold() for item in excluded_asset_ids}
+        raw_explicit_ids = raw_intent.get("explicit_dataset_ids") or []
+        filtered_explicit_ids = [
+            item
+            for item in raw_explicit_ids
+            if str(item or "").strip().casefold() not in excluded_asset_cf
+        ]
         normalized_intent = {
             "query_text": query_text,
             "raw_query": query_text,
@@ -2300,6 +2659,7 @@ class GeoDataSearch:
             "query_tokens": query_tokens,
             "raw_query_tokens": raw_query_tokens,
             "excluded_tokens": sorted(excluded_tokens),
+            "excluded_asset_ids": excluded_asset_ids,
             "theme": raw_intent.get("theme") or theme,
             "region_terms": raw_intent.get("region_terms") or region_terms,
             "required_region": raw_intent.get("required_region") or (region_terms[0] if len(region_terms) == 1 else None),
@@ -2307,16 +2667,17 @@ class GeoDataSearch:
             "preferred_family": raw_intent.get("preferred_family"),
             "aliases": raw_intent.get("aliases") or [],
             "dataset_name": raw_intent.get("dataset_name") or "",
+            "binding_notes": raw_intent.get("binding_notes") or "",
             "canonical_requirement_name": raw_intent.get("canonical_requirement_name") or query_text,
             "requirement_identity_text": raw_intent.get("requirement_identity_text") or "",
-            "explicit_dataset_ids": raw_intent.get("explicit_dataset_ids") or [],
+            "explicit_dataset_ids": filtered_explicit_ids,
             "retrieval_product_terms": raw_intent.get("retrieval_product_terms") or [],
             "frozen_constraints": raw_intent.get("frozen_constraints") or {},
+            "defer_measure_review": raw_intent.get("defer_measure_review") is True,
             "soft_constraints": raw_intent.get("soft_constraints") or {},
-            "expected_data_types": raw_intent.get("expected_data_types") or expected_data_types,
-            "expected_data_types_explicit": bool(
-                raw_intent.get("expected_data_types")
-            ),
+            "expected_data_types": expected_data_types,
+            "expected_data_types_explicit": bool(expected_data_types),
+            "modality": modality,
             "time_terms": raw_intent.get("time_terms") or time_terms,
             "temporal_coverage": raw_intent.get("temporal_coverage") or {},
             "temporal_resolution": raw_intent.get("temporal_resolution") or {},
@@ -2385,6 +2746,17 @@ class GeoDataSearch:
             }
         )
         detail = enriched_entry.get("detail") or {}
+        props = getattr(candidate.get("feature"), "properties", None) or {}
+        if not detail.get("bands"):
+            inline = catalog_bands(detail, props.get("description"))
+            if inline:
+                detail = {**detail, "bands": inline}
+        table = getattr(self, "_official_band_tables", {}).get(candidate.get("id"))
+        if table and table[1]:
+            url, rows = table
+            existing = {b["name"]: b for b in detail.get("bands") or [] if b.get("name")}
+            bands = [{**existing.get(row["name"], {}), **row} for row in rows]
+            detail = {**detail, "bands": bands, "band_source": url}
         temporal_extent = detail.get("temporal_extent") or []
         detail_coverage: Dict[str, Any] = {}
         if isinstance(temporal_extent, list) and len(temporal_extent) >= 2:
@@ -2417,15 +2789,56 @@ class GeoDataSearch:
             " ".join(str(item) for item in keywords),
             band_text,
         ]
+        # Distinguish realized ET from potential ET using the product's own partition.
+        partitioned_et = self._has_partitioned_et(bands)
+        if partitioned_et:
+            evidence_parts.append("actual evapotranspiration")
         enriched = dict(candidate)
         enriched["candidate_text"] = " ".join(
             str(part).strip() for part in evidence_parts if str(part).strip()
         )
         enriched["temporal_coverage"] = temporal_coverage
         enriched["temporal_resolution"] = temporal_resolution
+        observation = verified_observation(candidate.get("id"), bands)
+        if observation:
+            enriched["observation"] = observation
+            enriched["temporal_resolution"] = normalize_temporal_resolution(detail.get("cadence"))
         enriched["detail"] = detail
         enriched["detail_loaded"] = True
+        if partitioned_et and isinstance(candidate.get("feature"), GeoFeature):
+            feature = candidate["feature"]
+            props = dict(feature.properties, bands=bands)
+            enriched["feature"] = replace(feature, properties=props)
         return enriched
+
+    @staticmethod
+    def _has_partitioned_et(bands: List[Dict[str, Any]]) -> bool:
+        labels = {
+            str(b.get("name") or "").strip().casefold():
+            str(b.get("description") or "").strip().casefold()
+            for b in bands if isinstance(b, dict)
+        }
+        return (
+            labels.get("et") == "evapotranspiration"
+            and labels.get("pet", "").startswith("potential evapotranspiration")
+            and labels.get("ec") == "transpiration"
+            and labels.get("es") == "soil evaporation"
+            and labels.get("ei") == "interception evaporation"
+        )
+
+    @staticmethod
+    def _catalog_product_cadence(description: str) -> Dict[str, Any]:
+        """Accept one explicit product resolution, never a compositing window or input cadence."""
+        text = " ".join(description.split())
+        matches = re.findall(r"\b(\d+)[- ]day (?:temporal )?resolution\b", text, re.I)
+        if len(matches) != 1 or not re.search(
+            r"\b(?:product|dataset) provides (?:[^.;]{1,140}? at (?:a )?)?"
+            r"\d+[- ]?m,? \d+[- ]day (?:temporal )?resolution\b", text, re.I
+        ):
+            return {}
+        if re.search(r"\b(?:input|forcing|resampled|derived from|rather than|instead of|not)\b", text.split("resolution")[0][-160:], re.I):
+            return {}
+        return normalize_temporal_resolution({"unit": "day", "interval": int(matches[0])})
 
     def _normalize_local_candidate(
         self,
@@ -2526,6 +2939,10 @@ class GeoDataSearch:
                 props.get("cadence")
             ),
         }
+        if candidate_type == "image_collection" and not props.get("cadence"):
+            candidate["temporal_resolution"] = self._catalog_product_cadence(
+                str(props.get("description") or feature.data_description or "")
+            )
         return self._enrich_normalized_candidate(candidate) if include_detail else candidate
 
     @staticmethod
@@ -2588,82 +3005,6 @@ class GeoDataSearch:
             if self._looks_like_gee_asset_id(value):
                 _add(value)
         return collected
-
-    def _candidate_matches_explicit_dataset_id(
-        self,
-        intent: Dict[str, Any],
-        candidate: Dict[str, Any],
-    ) -> bool:
-        explicit_ids = intent.get("explicit_dataset_ids") or []
-        if isinstance(explicit_ids, str):
-            explicit_ids = [explicit_ids]
-        explicit_ids = list(explicit_ids) + self._extract_probe_identity_ids(intent)
-        normalized_explicit = {
-            str(item).strip().casefold()
-            for item in explicit_ids
-            if str(item or "").strip()
-        }
-        if not normalized_explicit:
-            return False
-        candidate_ids = {
-            str(item).strip().casefold()
-            for item in [
-                candidate.get("id"),
-                candidate.get("ee_id"),
-                candidate.get("source"),
-            ]
-            if str(item or "").strip()
-        }
-        return bool(normalized_explicit.intersection(candidate_ids))
-
-    def _candidate_has_strong_title_hit(
-        self,
-        intent: Dict[str, Any],
-        candidate: Dict[str, Any],
-    ) -> bool:
-        candidate_title = self._normalize_match_text(candidate.get("title", ""))
-        if not candidate_title:
-            return False
-        title_tokens = self._tokenize_match_text(candidate_title)
-        phrases = []
-        for field in (
-            "dataset_name",
-        ):
-            value = str(intent.get(field) or "").strip()
-            if value:
-                phrases.append(value)
-        retrieval_terms = intent.get("retrieval_product_terms") or []
-        if isinstance(retrieval_terms, str):
-            retrieval_terms = [retrieval_terms]
-        aliases = intent.get("aliases") or []
-        if isinstance(aliases, str):
-            aliases = [aliases]
-        phrases.extend(str(item).strip() for item in retrieval_terms if str(item).strip())
-        phrases.extend(str(item).strip() for item in aliases[:5] if str(item).strip())
-        for phrase in phrases:
-            normalized_phrase = self._normalize_match_text(phrase)
-            if not normalized_phrase:
-                continue
-            phrase_tokens = self._tokenize_match_text(normalized_phrase)
-            if len(phrase_tokens) < 2:
-                continue
-            if normalized_phrase == candidate_title:
-                return True
-            if normalized_phrase in candidate_title or candidate_title in normalized_phrase:
-                return True
-            if phrase_tokens.issubset(title_tokens):
-                return True
-        return False
-
-    def _candidate_is_trusted_identity_hit(
-        self,
-        intent: Dict[str, Any],
-        candidate: Dict[str, Any],
-    ) -> bool:
-        return (
-            self._candidate_matches_explicit_dataset_id(intent, candidate)
-            or self._candidate_has_strong_title_hit(intent, candidate)
-        )
 
     def _query_topic_terms(self, query_tokens: set) -> set:
         """
@@ -2891,10 +3232,19 @@ class GeoDataSearch:
             intent.get("temporal_coverage"),
             candidate.get("temporal_coverage"),
         )
-        temporal_resolution_match = classify_temporal_resolution(
-            intent.get("temporal_resolution"),
-            candidate.get("temporal_resolution"),
-        )
+        cadence = candidate.get("temporal_resolution")
+        if not cadence and candidate.get("candidate_type") == "image" and not candidate.get("observation"):
+            cadence = annual_band_cadence(
+                (candidate.get("detail") or {}).get("bands"), intent.get("temporal_coverage")
+            )
+        temporal_resolution_match = classify_temporal_resolution(intent.get("temporal_resolution"), cadence)
+        intervals = (candidate.get("observation") or {}).get("intervals")
+        if intervals and intent.get("temporal_resolution"):
+            # Independent interval estimates cannot be resampled as a regular time series.
+            matches = {classify_temporal_resolution(intent["temporal_resolution"], item)
+                       for item in intervals}
+            temporal_resolution_match = ("exact" if "exact" in matches else
+                                         "invalid_requirement" if "invalid_requirement" in matches else "incompatible")
         time_match = self._classify_candidate_time_match(
             temporal_coverage_match,
             temporal_resolution_match,
@@ -2910,12 +3260,28 @@ class GeoDataSearch:
             "region_match": region_match,
             "time_match": time_match,
             "temporal_coverage_match": temporal_coverage_match,
+            **({"requested_window": normalize_temporal_coverage(intent["temporal_coverage"])}
+               if intent.get("temporal_coverage") else {}),
+            **({"catalog_window": normalize_temporal_coverage(candidate["temporal_coverage"])}
+               if candidate.get("temporal_coverage") else {}),
+            **({"catalog_cadence": cadence} if cadence else {}),
             "temporal_resolution_match": temporal_resolution_match,
             "role_match": "acceptable",
             "type_match": type_match,
+            **({"expected_data_types": list(intent["expected_data_types"]),
+                "candidate_type": candidate.get("candidate_type", "")}
+               if not type_match else {}),
             "theme_match": theme_match,
             "family_match": family_match,
         }
+
+    @staticmethod
+    def _has_physical_quantity_mismatch(intent: Dict[str, Any], candidate: Dict[str, Any]) -> bool:
+        query_text = str(intent.get("query_text") or intent.get("raw_query") or "")
+        identity_text = frozen_identity_text(intent.get("frozen_constraints"))
+        return bool(check_physical_quantity_closure(
+            f"{query_text} | {identity_text}", str(candidate.get("candidate_text") or "")
+        ))
 
     def _build_blocking_reasons(
         self,
@@ -2924,6 +3290,20 @@ class GeoDataSearch:
         candidate: Dict[str, Any],
     ) -> List[str]:
         blocking_reasons: List[str] = []
+        excluded_asset_cf = {
+            str(item).strip().casefold()
+            for item in (intent.get("excluded_asset_ids") or [])
+            if str(item or "").strip()
+        }
+        if excluded_asset_cf:
+            cand_ids = (
+                str(candidate.get("id") or "").strip(),
+                str(candidate.get("ee_id") or "").strip(),
+            )
+            if any(cid and cid.casefold() in excluded_asset_cf for cid in cand_ids):
+                blocking_reasons.append("excluded_rejected_asset")
+        if self._has_physical_quantity_mismatch(intent, candidate):
+            blocking_reasons.append("physical_quantity_semantic_mismatch_hard")
         if constraint_report["region_match"] == "conflict":
             blocking_reasons.append("region_conflict")
         # 要求全球覆盖时，"候选声明了别的区域"与"候选没有区域信息"必须分开：
@@ -2952,12 +3332,112 @@ class GeoDataSearch:
                 blocking_reasons.append(resolution_reason)
         if not constraint_report["type_match"] and intent.get("expected_data_types"):
             blocking_reasons.append("type_mismatch_hard")
-        if intent.get("allowed_product_families") and not constraint_report["family_match"]:
+        if candidate.get("observation"):
+            constraint_report["observation"] = candidate["observation"]
+        identity_rejections = self._build_frozen_identity_blocking_reasons(intent, candidate)
+        # Only absence of measurement evidence is reviewable. Retain every actual conflict.
+        for reason in identity_rejections:
+            if intent.get("defer_measure_review") is True and reason.startswith("frozen_measure_unverified:"):
+                constraint_report.setdefault("pending_measure_review", []).append(reason.split(":", 1)[1])
+            else:
+                blocking_reasons.append(reason)
+        detail = candidate.get("detail") or {}
+        if detail.get("bands") and (intent.get("binding_notes") or intent.get("frozen_constraints")):
+            focus = [intent.get("frozen_constraints"), intent.get("binding_notes"), intent.get("query_text")]
+            sample = relevant_bands(detail["bands"], focus, 16 if identity_rejections else 10)
+            if sample:
+                constraint_report["catalog_band_sample"] = {
+                    "asset": candidate.get("id"),
+                    "bands": [[b["name"], str(b.get("description") or b.get("unit") or "")[:100]]
+                              for b in sample],
+                }
+                constraint_report["catalog_band_sample"].update(band_metadata(candidate.get("id"), sample))
+                if detail.get("band_source"):
+                    constraint_report["catalog_band_sample"]["source"] = detail["band_source"]
+        if (
+            intent.get("allowed_product_families")
+            and not constraint_report["family_match"]
+            and not self._candidate_satisfies_research_need(
+                intent,
+                constraint_report,
+                candidate,
+                blocking_reasons,
+            )
+        ):
             blocking_reasons.append("family_mismatch_hard")
-        blocking_reasons.extend(
-            self._build_frozen_identity_blocking_reasons(intent, candidate)
-        )
         return blocking_reasons
+
+    def _candidate_satisfies_research_need(
+        self,
+        intent: Dict[str, Any],
+        constraint_report: Dict[str, Any],
+        candidate: Dict[str, Any],
+        non_family_blocking_reasons: List[str],
+    ) -> bool:
+        """
+        优先核对候选数据集本身是否满足研究需要：
+        当空间、时间、模态、冻结身份全部通过且无未验证缺口，并具备实质观测量/现象匹配证据时，
+        直接判定满足研究需要，不再被过窄的 dataset_family 误杀；若无法判定（如时空未验证或缺乏观测量证据），
+        返回 False 进入数据产品族判断。
+        """
+        if non_family_blocking_reasons or self._has_physical_quantity_mismatch(intent, candidate):
+            return False
+        if self._build_verification_gaps(intent, constraint_report):
+            return False
+        if not self._evaluate_frozen_constraints(intent, candidate, constraint_report)["satisfied"]:
+            return False
+        if not constraint_report.get("type_match", False) or not constraint_report.get("theme_match", False):
+            return False
+
+        candidate_text = self._normalize_match_text(candidate.get("candidate_text", ""))
+        if not candidate_text:
+            return False
+
+        frozen_constraints = intent.get("frozen_constraints") or {}
+        has_explicit_identity = isinstance(frozen_constraints, dict) and any(
+            normalize_frozen_identity_dimension(frozen_constraints.get(dim))[0]
+            for dim in ("entity", "observable", "measure")
+        )
+        if has_explicit_identity:
+            return True
+
+        raw_tokens = set(intent.get("raw_query_tokens") or [])
+        query_text = str(intent.get("query_text") or intent.get("raw_query") or "")
+        if not raw_tokens and query_text:
+            raw_tokens = self._tokenize_match_text(query_text)
+        if not raw_tokens:
+            return False
+
+        family_tokens: set[str] = set()
+        for fam in (intent.get("allowed_product_families") or []):
+            family_tokens.update(self._tokenize_match_text(str(fam)))
+        for fam in detect_source_families(query_text or " ".join(sorted(raw_tokens))):
+            family_tokens.update(self._tokenize_match_text(str(fam)))
+        region_tokens: set[str] = set()
+        for reg in (intent.get("region_terms") or []):
+            region_tokens.update(self._tokenize_match_text(str(reg)))
+
+        cadence_tokens = {
+            "daily", "hourly", "monthly", "annual", "yearly", "weekly", "subdaily", "pentad",
+        }
+        substantive_tokens = {
+            tok
+            for tok in raw_tokens
+            if tok not in family_tokens
+            and tok not in region_tokens
+            and tok not in cadence_tokens
+            and tok not in MATCH_STOPWORDS
+            and tok not in DATASET_MODIFIER_TERMS
+            and not re.fullmatch(r"v?\d+(?:[._]\d+)*", tok)
+        }
+        if not substantive_tokens:
+            return False
+
+        return frozen_identity_core_matches(
+            " ".join(sorted(substantive_tokens)),
+            candidate_text,
+            stopwords=MATCH_STOPWORDS,
+        )
 
     @staticmethod
     def _build_verification_gaps(
@@ -2992,58 +3472,132 @@ class GeoDataSearch:
 
         candidate_text = self._normalize_match_text(candidate.get("candidate_text", ""))
         candidate_tokens = self._tokenize_match_text(candidate_text)
-        trusted_identity_hit = self._candidate_is_trusted_identity_hit(intent, candidate)
         aliases = intent.get("aliases") or []
         if isinstance(aliases, str):
             aliases = [aliases]
 
+        observation = candidate.get("observation")
+        if observation:
+            # Shared product pages describe both the measurement and its uncertainty.
+            requested = " ".join(str(frozen_constraints.get(k, "")) for k in ("observable", "measure")).strip()
+            requested = requested or str(intent.get("canonical_requirement_name") or intent.get("query_text", ""))
+            uncertainty = bool({"error", "uncertainty", "sigma", "uncertainties"} & set(self._normalize_match_text(requested).split()))
+            if uncertainty != (observation["kind"] == "uncertainty"):
+                return ["observation_role_mismatch"]
+            candidate_text = self._normalize_match_text(" ".join([
+                observation["quantity"], observation["unit"], observation["band"],
+                "uncertainty error sigma" if uncertainty else "",
+            ]))
+            candidate_tokens = self._tokenize_match_text(candidate_text)
+
         reasons: List[str] = []
         ambiguous_acronyms: set[str] = set()
+        # Unit evidence belongs to a single native field. Never pool unrelated bands.
+        bands = [] if observation else (candidate.get("detail") or {}).get("bands") or []
+        native = {str(b["name"]).casefold(): b for b in bands if isinstance(b, dict) and b.get("name")}
+        operands, _ = normalize_frozen_identity_dimension(frozen_constraints.get("observable"))
+        selected = [native[v.casefold()] for v in operands if v.casefold() in native]
+        units = band_metadata(candidate.get("id"), selected).get("units", {}) if selected else {}
+        measured = []
+        for band in selected:
+            unit = units.get(band["name"])
+            if unit:
+                symbol = "kelvin" if unit == "K" else unit
+                measured.append(self._normalize_match_text(
+                    f"{band['name']} {band.get('description') or ''} {symbol}"))
+        measures, mode = normalize_frozen_identity_dimension(frozen_constraints.get("measure"))
+        supported = {value for value in measures if any(
+            frozen_identity_core_matches(value, row, stopwords=MATCH_STOPWORDS) for row in measured
+        )}
+        native_measure = bool(supported) and (mode != FROZEN_IDENTITY_MATCH_ALL or supported == set(measures))
         for dimension in ("entity", "observable", "measure"):
             values, match_mode = normalize_frozen_identity_dimension(
                 frozen_constraints.get(dimension)
             )
+            # Joint observables expressed as native operands must be supported
+            # individually. Do not assemble one variable from tokens across bands.
+            field_rows = []
+            if dimension == "observable" and match_mode == FROZEN_IDENTITY_MATCH_ALL and not observation:
+                if selected:
+                    field_rows = [
+                        self._normalize_match_text(f"{name} {band.get('description') or ''}")
+                        for name, band in native.items()
+                    ]
             unmatched: List[str] = []
             matched_any = False
             for value in values:
                 normalized_value = self._normalize_match_text(value)
                 if not normalized_value:
                     continue
+                # Generic spatial support need not occur in the product title.
+                # Require a named, measured raster band and retain specific entities.
+                if (dimension == "entity" and normalized_value == "earth surface"
+                        and candidate.get("candidate_type") in {"image", "image_collection"}
+                        and native_measure):
+                    matched_any = True
+                    continue
+                if dimension == "measure" and value in supported:
+                    matched_any = True
+                    continue
+                if field_rows:
+                    if any(f" {normalized_value} " in f" {row} " or frozen_identity_core_matches(
+                        normalized_value, row, stopwords=MATCH_STOPWORDS
+                    ) for row in field_rows):
+                        matched_any = True
+                    else:
+                        unmatched.append(normalized_value)
+                    continue
                 required_tokens = self._tokenize_match_text(normalized_value)
-                exact_phrase_match = normalized_value in candidate_text
+                exact_phrase_match = f" {normalized_value} " in f" {candidate_text} "
                 token_match = bool(required_tokens) and required_tokens.issubset(candidate_tokens)
+                if dimension == "entity" and not token_match and required_tokens:
+                    # Match ordinary noun inflections only against an attested counterpart.
+                    # Keep measurement names, short codes and numeric identifiers exact.
+                    token_match = all(
+                        token in candidate_tokens or (
+                            token.isalpha() and len(token) >= 4 and (
+                                token + "s" in candidate_tokens
+                                or (len(token) >= 5 and token.endswith("s")
+                                    and not token.endswith(("ss", "us", "is"))
+                                    and token[:-1] in candidate_tokens)
+                            )
+                        ) for token in required_tokens
+                    )
                 if exact_phrase_match or token_match:
                     matched_any = True
                     continue
 
-                if trusted_identity_hit:
-                    # A concrete catalog id or strong title hit is allowed to carry
-                    # semantically compatible fields whose exact frozen wording is
-                    # absent from catalog metadata. Clear family/time/type/region
-                    # conflicts are still produced by the other hard gates.
+                expected_acronym = "".join(token[0] for token in normalized_value.split())
+                acronym_only = (
+                    len(required_tokens) >= 2
+                    and expected_acronym in candidate_tokens
+                    and any(
+                        str(alias).strip().isupper()
+                        and self._normalize_match_text(alias) == expected_acronym
+                        for alias in aliases
+                    )
+                )
+                # 缩写有歧义时，候选需要提供该缩写之外的身份依据。
+                semantic_text = candidate_text
+                if acronym_only:
+                    semantic_text = re.sub(
+                        rf"\b{expected_acronym}\b", " ", candidate_text
+                    )
+                if frozen_identity_core_matches(
+                    normalized_value, semantic_text, stopwords=MATCH_STOPWORDS
+                ):
+                    matched_any = True
                     continue
 
                 unmatched.append(normalized_value)
-                if len(required_tokens) < 2:
-                    continue
-                expected_acronym = "".join(
-                    token[0] for token in normalized_value.split() if token
-                )
-                for alias in aliases:
-                    alias_text = str(alias or "").strip()
-                    normalized_alias = self._normalize_match_text(alias_text)
-                    if (
-                        alias_text.isupper()
-                        and normalized_alias == expected_acronym
-                        and normalized_alias in candidate_tokens
-                    ):
-                        ambiguous_acronyms.add(normalized_alias)
+                if acronym_only:
+                    ambiguous_acronyms.add(expected_acronym)
 
-            # `any` 是缺省语义：同一维度的多个取值通常是同义写法或互斥备选源
-            # （`[soil_moisture, water_content]`、`[GRACE, GRACE-FO, GLDAS, CLSM]`），
-            # 逐项 AND 会让命中正确项的候选被同义项否掉，而互斥源列表在 AND 下
-            # 物理上无法满足。复合量（气候水平衡 = P - ET）必须由 requirement
-            # 显式声明 `match="all"` 才逐项校验。
+            # `any` 是缺省语义：同一维度的多个取值通常是同义写法
+            # （`[soil_moisture, water_content]`），逐项 AND 会让命中正确项的
+            # 候选被同义项否掉。互斥备选源（GRACE / GRACE-FO / GLDAS）属于
+            # dataset_family，不在这里比较。复合量（气候水平衡 = P - ET）必须由
+            # requirement 显式声明 `match="all"` 才逐项校验。
             if match_mode == FROZEN_IDENTITY_MATCH_ALL or not matched_any:
                 reasons.extend(
                     f"frozen_{dimension}_unverified:{value.replace(' ', '_')}"
@@ -3130,7 +3684,7 @@ class GeoDataSearch:
             return "conflict"
         if temporal_coverage_match == "no_overlap" or temporal_resolution_match == "incompatible":
             return "conflict"
-        if temporal_coverage_match == "incomplete":
+        if temporal_coverage_match in {"incomplete", "contained"}:
             return "partial"
         if "unverified" in {
             temporal_coverage_match,

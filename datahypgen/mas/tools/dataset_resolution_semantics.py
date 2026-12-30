@@ -10,6 +10,57 @@ FROZEN_IDENTITY_MATCH_MODES = (FROZEN_IDENTITY_MATCH_ANY, FROZEN_IDENTITY_MATCH_
 FROZEN_IDENTITY_DIMENSIONS = ("entity", "observable", "measure")
 
 
+_NET_CARBON_FLUX = r"nee|nep|net ecosystem exchange|net carbon sink|net carbon balance"
+_AIR_TEMPERATURE = r"2[ -]?m[ -]air temperature|near[ -]surface air temperature"
+_AIR_TEMPERATURE_CLOSURE = r"2[ -]?m[ -](?:air[ -])?temperature|temperature[ -]2[ -]?m|t2m|air[ -]temperature"
+_EVAPOTRANSPIRATION = r"evapotranspiration|latent heat flux"
+
+_PHYSICAL_QUANTITY_RULES = (
+    (
+        "net_carbon_flux",
+        _NET_CARBON_FLUX,
+        r"gpp|npp|ndvi|evi|sif|lai|gross primary productivity|gross primary production"
+        r"|net primary productivity|normalized difference vegetation index"
+        r"|enhanced vegetation index|leaf area index",
+        _NET_CARBON_FLUX + r"|reco|ter|ecosystem respiration",
+    ),
+    (
+        "near_surface_air_temperature",
+        _AIR_TEMPERATURE,
+        r"lst|land surface temperature|skin temperature",
+        _AIR_TEMPERATURE_CLOSURE,
+    ),
+    (
+        "evapotranspiration",
+        _EVAPOTRANSPIRATION,
+        r"ndvi|evi|lai|leaf area index",
+        r"evapotranspiration|latent heat(?: flux)?",
+    ),
+)
+
+
+def check_physical_quantity_closure(
+    target_text: str, candidate_text: str, *, binding_notes: str = ""
+) -> List[str]:
+    """Identify proxy mismatches, using notes only when the target omits the proxy identity."""
+    target_text = target_text.replace("_", " ")
+    candidate_text = candidate_text.replace("_", " ")
+    binding_notes = binding_notes.replace("_", " ")
+    return [
+        quantity
+        for quantity, target, proxy, closure in _PHYSICAL_QUANTITY_RULES
+        if (
+            re.search(rf"\b(?:{target})\b", target_text, re.IGNORECASE)
+            or (
+                not re.search(rf"\b(?:{proxy})\b", target_text, re.IGNORECASE)
+                and re.search(rf"\b(?:{target})\b", binding_notes, re.IGNORECASE)
+            )
+        )
+        and re.search(rf"\b(?:{proxy})\b", candidate_text, re.IGNORECASE)
+        and not re.search(rf"\b(?:{closure})\b", candidate_text, re.IGNORECASE)
+    ]
+
+
 def normalize_frozen_identity_dimension(value: Any) -> Tuple[List[str], str]:
     """把一个 frozen identity 维度归一为 (values, match_mode)。
 
@@ -46,6 +97,17 @@ def normalize_frozen_identity_dimension(value: Any) -> Tuple[List[str], str]:
         if text and text not in values:
             values.append(text)
     return values, match_mode
+
+
+def frozen_identity_text(constraints: Any) -> str:
+    """Read only the physical identity dimensions of a frozen search contract."""
+    if not isinstance(constraints, dict):
+        return ""
+    return " | ".join(
+        value
+        for dim in FROZEN_IDENTITY_DIMENSIONS
+        for value in normalize_frozen_identity_dimension(constraints.get(dim))[0]
+    )
 
 
 _TEMPORAL_UNIT_SECONDS = {
@@ -133,6 +195,10 @@ def classify_temporal_coverage(required: Any, candidate: Any) -> str:
     cand_end_value = date.max if cand_open else cand_end
     if req_start is None or req_end_value is None or cand_start is None or cand_end_value is None:
         return "unverified"
+    if req_start > req_end_value:
+        return "invalid_requirement"
+    if cand_start > cand_end_value:
+        return "unverified"
     if cand_end_value < req_start or cand_start > req_end_value:
         return "no_overlap"
 
@@ -143,6 +209,8 @@ def classify_temporal_coverage(required: Any, candidate: Any) -> str:
         return "invalid_requirement"
     if cand_start <= req_start and cand_end_value >= req_end_value:
         return "full_cover"
+    if req_start <= cand_start and cand_end_value <= req_end_value:
+        return "contained"
     return "incomplete"
 
 
@@ -171,6 +239,27 @@ def normalize_temporal_resolution(value: Any) -> Dict[str, Any]:
             return {}
         normalized["allow_finer_resolution"] = value["allow_finer_resolution"]
     return normalized
+
+
+def annual_band_cadence(bands, coverage):
+    """Recognize a single annual stack over the exact requested window, never extrapolate."""
+    window = normalize_temporal_coverage(coverage)
+    if not window or window["end"] == "present" or not bands:
+        return {}
+    first, last = int(window["start"][:4]), int(window["end"][:4])
+    if first >= last or last - first >= len(bands):
+        return {}
+    years = set()
+    stem = None
+    for band in bands:
+        match = re.fullmatch(r"(.+?)[_-]((?:19|20)\d{2})", str(band.get("name", "")) if isinstance(band, dict) else "")
+        if not match or (stem is not None and stem != match[1]):
+            return {}
+        stem = match[1]
+        years.add(int(match[2]))
+    if not set(range(first, last + 1)).issubset(years):
+        return {}
+    return {"unit": "year", "interval": 1}
 
 
 def classify_temporal_resolution(required: Any, candidate: Any) -> str:
@@ -222,6 +311,9 @@ _PRODUCT_FAMILY_TERMS = {
     "drought_monitor": ["drought monitor", "usdm", "us drought monitor", "drought index"],
     "pdsi": ["pdsi", "palmer drought severity index", "palmer", "palmer drought"],
     "gldas": ["gldas", "global land data assimilation system"],
+    # GRACE 是计划 prompt 里给出的源族示例（GRACE / GRACE-FO / GLDAS 互为备选）。
+    # 不进词表时它只能当 entity 文本证据用，无法参与源族过滤。
+    "grace": ["grace", "grace fo", "grace-fo", "gravity recovery and climate experiment"],
     "koppen_geiger": ["koppen geiger", "köppen geiger"],
     "thornthwaite": ["thornthwaite"],
     "modis_snow_cover": ["modis snow cover", "mod10", "myd10"],
@@ -309,6 +401,17 @@ _REGION_TERMS = {
     "california": ["california", "calif"],
     "texas": ["texas", "tx"],
     "united_states": ["united states", "usa", "conus"],
+    # 次国家级区域同样是地理范围，不是数据实体身份。缺这一项时
+    # `extract_region_terms("western US")` 返回空，StepPlan 的
+    # move_region_like_entity_to_region 与合同校验都不会触发。
+    "western_us": [
+        "western us",
+        "western usa",
+        "western u s",
+        "western united states",
+        "us west",
+        "west us",
+    ],
     "north_america": ["north america"],
     "canada": ["canada"],
     "italy": ["italy"],
@@ -329,9 +432,11 @@ _REGION_TERMS = {
 }
 
 _REGION_COMPAT_MATRIX = {
-    "california": {"california", "united_states", "north_america"},
+    "california": {"california", "western_us", "united_states", "north_america"},
     "texas": {"texas", "united_states", "north_america"},
     "united_states": {"united_states", "north_america"},
+    # 候选取超集才算满足：全国/北美产品覆盖 western US，加州单州产品不覆盖。
+    "western_us": {"western_us", "united_states", "north_america"},
     "north_america": {"north_america"},
     "canada": {"canada", "north_america"},
     "italy": {"italy"},
@@ -426,6 +531,40 @@ _IDENTITY_CONCEPT_TERMS = {
     },
 }
 
+# 此表用于身份举证。召回扩展表中的产品名和相关变量不能代替同义证据。
+_FROZEN_IDENTITY_CONCEPT_TERMS = {
+    "precipitation": {"precip", "rainfall", "rain", "accumulation", "accumulated"},
+    "irrigation": {"irrigated"},
+    "temperature": {"temp", "thermal"},
+    "land_surface_temperature": {"lst", "land surface temperature"},
+    "soil_moisture": {"soil moisture", "water content", "volumetric water"},
+    "evapotranspiration": {"et"},
+    "aerosol": {"aod", "aerosol optical depth"},
+    "land_cover": {"land cover", "landcover", "lulc", "land use"},
+    "elevation": {"dem", "digital elevation model", "topography", "terrain"},
+    "permafrost": {"frozen ground", "active layer", "thaw"},
+    "runoff": {"streamflow", "discharge"},
+}
+_FROZEN_IDENTITY_ALIASES = {
+    alias: concept
+    for concept, aliases in _FROZEN_IDENTITY_CONCEPT_TERMS.items()
+    for alias in aliases | {concept.replace("_", " ")}
+}
+_FROZEN_IDENTITY_ALIAS_PATTERN = re.compile(
+    r"\b(?:"
+    + "|".join(map(re.escape, sorted(_FROZEN_IDENTITY_ALIASES, key=lambda s: (-len(s), s))))
+    + r")\b"
+)
+_FROZEN_IDENTITY_WRAPPERS = frozenset({
+    "presence", "status", "mask", "map", "indicator", "layer", "index", "product",
+    "dataset", "observation", "data", "metric", "value", "climatology", "baseline",
+})
+_FROZEN_IDENTITY_PLURAL_FORMS = {
+    f"{token}s": token
+    for token in _FROZEN_IDENTITY_WRAPPERS | {"accumulation", "temperature"}
+    if token not in {"status", "data"}
+}
+
 _PRODUCT_FAMILY_ALIASES = {
     "era5 land": "era5",
     "era5land": "era5",
@@ -454,6 +593,38 @@ def _contains_alias(normalized_text: str, alias: str) -> bool:
     if normalized_text == normalized_alias:
         return True
     return f" {normalized_alias} " in f" {normalized_text} "
+
+
+def _frozen_identity_words(value: Any) -> List[str]:
+    return [
+        _FROZEN_IDENTITY_PLURAL_FORMS.get(token, token)
+        for token in _normalize_text(value).split()
+    ]
+
+
+def _frozen_identity_concept_tokens(words: List[str]) -> set[str]:
+    # Preserve the measurement qualifier when matching volume fractions.
+    text = " ".join(words).replace("volumetric water content", "volumetric soil moisture")
+    return set(_FROZEN_IDENTITY_ALIAS_PATTERN.sub(
+        lambda match: _FROZEN_IDENTITY_ALIASES[match[0]], text,
+    ).split())
+
+
+def frozen_identity_core_matches(
+    value: Any,
+    candidate_text: Any,
+    *,
+    stopwords: set[str],
+) -> bool:
+    """Match core concepts while retaining quantitative and physical qualifiers."""
+    required_words = _frozen_identity_words(value)
+    required_tokens = _frozen_identity_concept_tokens(required_words) - stopwords
+    core_tokens = required_tokens - _FROZEN_IDENTITY_WRAPPERS
+    if not core_tokens:
+        core_tokens = set(required_words) - (stopwords - _FROZEN_IDENTITY_WRAPPERS)
+    candidate_words = _frozen_identity_words(candidate_text)
+    candidate_tokens = _frozen_identity_concept_tokens(candidate_words) | set(candidate_words)
+    return bool(core_tokens) and core_tokens.issubset(candidate_tokens)
 
 
 def _dedupe(values: List[str]) -> List[str]:
@@ -649,6 +820,78 @@ def infer_product_families(value: Any) -> List[str]:
     return _dedupe(matches)
 
 
+# 这些别名是通用科学概念而非源族身份：单独出现（如 "elevation"、"SAR"）时
+# 不能把候选判成 SRTM/Sentinel-1，否则任何高程或雷达需求都会被硬过滤。
+_SOURCE_FAMILY_GENERIC_ALIASES = {
+    "digital elevation model",
+    "dem",
+    "elevation",
+    "sar",
+    "synthetic aperture radar",
+    "drought index",
+    "sentinel",
+}
+
+# 平台/时间粒度修饰词：出现在源族名前后时不影响族身份（"MODIS Terra" 仍是 modis）。
+_SOURCE_FAMILY_QUALIFIERS = {
+    "terra",
+    "aqua",
+    "land",
+    "gdem",
+    "daily",
+    "monthly",
+    "hourly",
+    "annual",
+}
+
+def detect_source_families(value: Any) -> List[str]:
+    """按包含关系识别文本中的源族，但忽略通用概念别名。"""
+    normalized_text = _normalize_text(value)
+    matches: List[str] = []
+    for family, aliases in _PRODUCT_FAMILY_TERMS.items():
+        if any(
+            alias not in _SOURCE_FAMILY_GENERIC_ALIASES
+            and _contains_alias(normalized_text, alias)
+            for alias in aliases
+        ):
+            matches.append(family)
+    return _dedupe(matches)
+
+
+def extract_source_family_terms(value: Any) -> List[str]:
+    """只在整值指向已知源族时返回族名；修饰词可剥离，ID 形态一律不猜。
+
+    整值归一失败时不回退为"最像的族"，避免把 "elevation" 归到 srtm。
+    """
+    normalized_text = _normalize_text(value)
+    if not normalized_text:
+        return []
+
+    tokens = [
+        token
+        for token in normalized_text.split()
+        if token not in _SOURCE_FAMILY_QUALIFIERS
+    ]
+    if not tokens:
+        return []
+
+    joined_tokens = " ".join(tokens)
+    normalized_family = _normalize_product_family(joined_tokens)
+    if normalized_family in _PRODUCT_FAMILY_TERMS:
+        return [normalized_family]
+
+    # 别名整值匹配（如 "GRACE-FO" → "grace fo"）；通用概念别名不参与，
+    # 否则 "elevation" 会被整值判成 srtm。
+    for family, aliases in _PRODUCT_FAMILY_TERMS.items():
+        if any(
+            alias not in _SOURCE_FAMILY_GENERIC_ALIASES
+            and _normalize_text(alias) == joined_tokens
+            for alias in aliases
+        ):
+            return [family]
+    return []
+
+
 def infer_theme(value: Any) -> Optional[str]:
     normalized_text = _normalize_text(value)
     for theme, signatures in _THEME_HINTS.items():
@@ -750,10 +993,11 @@ def evaluate_fail_close_rules(intent, candidate_metadata) -> Dict[str, Any]:
     )
 
     reasons: List[str] = []
+    allowed_product_families = intent.get("allowed_product_families") or []
     matched_families = detect_family_matches(intent, candidate_text)
 
-    if intent.get("allowed_product_families") and not matched_families:
-        reasons.append("family_mismatch:" + ",".join(intent.get("allowed_product_families", [])))
+    if allowed_product_families and not matched_families:
+        reasons.append("family_mismatch:" + ",".join(allowed_product_families))
 
     theme = intent.get("theme")
     if theme and not detect_theme_match(intent, candidate_text):
@@ -823,8 +1067,11 @@ __all__ = [
     "is_climate_identity_text",
     "is_land_cover_identity_text",
     "infer_identity_concepts",
+    "frozen_identity_core_matches",
     "infer_observable_identity",
     "is_known_product_family",
+    "detect_source_families",
+    "extract_source_family_terms",
     "evaluate_fail_close_rules",
     "expand_query_synonyms",
     "QUERY_SYNONYM_EXPANSION",

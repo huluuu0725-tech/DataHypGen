@@ -15,6 +15,9 @@ import json
 import logging
 import re
 import sqlite3
+from collections import Counter
+from functools import lru_cache
+from html import unescape
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -28,6 +31,108 @@ DEFAULT_COMMUNITY_DOCS_DIR = DATA_DIR / "community_project_docs"
 DEFAULT_COMMUNITY_INDEX = DATA_DIR / "community_asset_doc_index.json"
 DEFAULT_DESCRIPTION_INDEX = Path(__file__).resolve().parents[3] / "artifacts" / "dataset_description_index.json"
 DEFAULT_DETAIL_DB = DATA_DIR / "datasets.db"
+
+@lru_cache(maxsize=1)
+def _verified_products():
+    return json.loads((DATA_DIR / "verified_band_units.json").read_text(encoding="utf-8"))
+
+
+def verified_observation(asset, bands):
+    """Attach documented collection semantics only to the matching native single band."""
+    record = _verified_products().get(asset)
+    if not record or "observation" not in record or len(bands) != 1:
+        return None
+    for unit, names in record["units"].items():
+        if bands[0].get("name") in names:
+            return dict(record["observation"], unit=unit, source=record["source"], band=bands[0]["name"])
+
+
+def catalog_bands(detail, description):
+    """Read the legacy inline band list only when the structured table is absent."""
+    if detail.get("bands"):
+        return detail["bands"]
+    section = str(description or "").partition("Bands:")[2].strip()
+    if not section.startswith("- "):
+        return []
+    rows = re.split(r"(?:^|\s)-\s+([\w.-]+):\s+", section)
+    return [{"name": name, "description": text.split(" - ", 1)[0].strip()}
+            for name, text in zip(rows[1::2], rows[2::2])]
+
+
+@lru_cache(maxsize=128)
+def _native_bands(asset):
+    """Read native metadata only from the exact version of the selected asset."""
+    if not asset:
+        return {}
+    path = DEFAULT_OFFICIAL_DIR / DatasetDetailEnricher.official_filename(asset)
+    if not path.is_file():
+        return {}
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if doc.get("id") != asset:
+        return {}
+    return {band["name"]: band for band in (doc.get("summaries") or {}).get("eo:bands") or []
+            if isinstance(band, dict) and band.get("name")}
+
+
+def band_definitions(asset, names):
+    native = _native_bands(asset)
+    result = {}
+    for name in names:
+        band = native.get(name)
+        if not band:
+            continue
+        notes = []
+        if band.get("gee:wavelength"):
+            notes.append(unescape(str(band["gee:wavelength"])))
+        for mask in ((band.get("gee:bitmask") or {}).get("bitmask_parts") or [])[:3]:
+            start, count = mask.get("first_bit"), mask.get("bit_count")
+            if isinstance(start, int) and isinstance(count, int) and mask.get("description"):
+                bits = str(start) if count == 1 else f"{start}-{start + count - 1}"
+                notes.append(f"bit {bits} {mask['description'][:42]}")
+        if notes:
+            result[band["name"]] = ", ".join(notes)
+    return result
+
+
+def band_metadata(asset, rows):
+    """Attach units and decoding factors to a field preview, never to another variant."""
+    native = _native_bands(asset)
+    facts = {}
+    for row in rows:
+        name = row["name"]
+        band = native.get(name, {})
+        unit = row.get("unit") or band.get("gee:units")
+        if unit:
+            facts.setdefault("units", {})[name] = unit
+        for key in ("scale", "offset"):
+            value = band.get("gee:" + key)
+            if value is not None:
+                facts.setdefault(key, {})[name] = value
+    return facts
+
+
+def relevant_bands(bands, focus, limit=16):
+    """Select whole native fields for display only. Validation sees all fields."""
+    def terms(text):
+        return set(re.findall(r"[a-z0-9]+", str(text).lower()))
+
+    query = terms(focus)
+    rows = [b for b in bands if isinstance(b, dict) and b.get("name")]
+
+    # Common prefixes and cadence suffixes should not crowd out rare measured signals.
+    frequency = Counter(t for row in rows for t in terms(row["name"]))
+    literal = set(re.findall(r"[a-z0-9_.-]+", str(focus).lower()))
+
+    def rank(band):
+        name = terms(band["name"])
+        score = sum(1 / frequency[t] for t in sorted(query & name))
+        return band["name"].lower() in literal, score, len(query & terms(band.get("description", "")))
+
+    return sorted(rows, key=rank, reverse=True)[:limit]
+
 
 _JS_SNIPPET_RE = re.compile(r"```(?:js|javascript)\s*\n(.*?)```", re.DOTALL)
 _SAMPLE_CODE_RE = re.compile(r"Sample Code:\s*(https?://\S+)", re.IGNORECASE)

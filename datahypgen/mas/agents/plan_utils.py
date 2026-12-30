@@ -11,7 +11,10 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from ..tools.dataset_resolution_semantics import infer_product_families
+from ..tools.dataset_resolution_semantics import (
+    check_physical_quantity_closure,
+    infer_product_families,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -381,6 +384,586 @@ def detect_resolution_gap(
                     "ratio": ratio,
                 })
     return gaps
+
+
+# ── 外部候选数据集物理域/尺度确定性过滤与能力边界摘要 ──────────────────────
+
+_PHYSICAL_DOMAIN_ALIASES: Dict[str, str] = {
+    "marine": "marine",
+    "ocean": "marine",
+    "oceanic": "marine",
+    "offshore": "marine",
+    "pelagic": "marine",
+    "maritime": "marine",
+    "terrestrial": "terrestrial",
+    "land": "terrestrial",
+    "urban": "urban",
+    "city": "urban",
+    "municipal": "urban",
+    "cryosphere": "cryosphere",
+    "glacier": "cryosphere",
+    "atmosphere": "atmosphere",
+    "atmospheric": "atmosphere",
+    "meteorology": "atmosphere",
+}
+
+_MARINE_DOMAIN_RE = re.compile(
+    r"\b(?:sea[\s_-]surface[\s_-]temperature|ocean(?:ic)?|marine|offshore|pelagic|"
+    r"maritime|bathymetr\w*|seafloor|coral|salinity|chlorophyll[\s_-]a|argo|hycom|"
+    r"aqualink|sea[\s_-]ice|nsidc-(?:0051|0079|0081|0116))\b",
+    re.IGNORECASE,
+)
+_LAND_ONLY_DOMAIN_RE = re.compile(
+    r"\b(?:era5[\s_-]?land|land[\s_-]surface[\s_-]temperature|mod11a[12](?:_\d+)?|myd11a[12](?:_\d+)?|"
+    r"soil[\s_-]moisture|soilgrids|soil[\s_-]organic[\s_-]carbon|mcd12[qc]1(?:_\d+)?|"
+    r"mod16a2(?:_\d+)?|myd16a2(?:_\d+)?|mod15a2h(?:_\d+)?|mcd15a[23]h(?:_\d+)?|"
+    r"mod13[qa]\d(?:_\d+)?|myd13[qa]\d(?:_\d+)?|mod17a\w*|mod44b(?:_\d+)?|"
+    r"mcd64a1(?:_\d+)?|mcd43a\d(?:_\d+)?|mtbs|smap|srtm|terrestrial|cropland|rangeland|"
+    r"watershed|catchment|leaf[\s_-]area[\s_-]index|evapotranspiration|"
+    r"vegetation[\s_-]indic\w*|land[\s_-]cover)\b",
+    re.IGNORECASE,
+)
+_URBAN_MICROSCALE_RE = re.compile(
+    r"\b(?:intra[\s_-]urban|urban[\s_-]land[\s_-]use|urban[\s_-]extent|"
+    r"formal[\s_-](?:and|vs\.?)[\s_-]informal|informal[\s_-]settlement\w*|"
+    r"subdivision\w*|parcel\w*|building[\s_-]footprint\w*|impervious[\s_-]surface\w*|"
+    r"street[\s_-]network\w*|openstreetmap|osm)\b",
+    re.IGNORECASE,
+)
+_CRYOSPHERE_DOMAIN_RE = re.compile(
+    r"\b(?:cryosphere|ice[\s_-]sheet|ice[\s_-]shelf|glacier\w*|permafrost|"
+    r"snow[\s_-]albedo|mod10a1|myd10a1|nsidc-(?:0484|0709))\b",
+    re.IGNORECASE,
+)
+_ATMOSPHERE_DOMAIN_RE = re.compile(
+    r"\b(?:atmosphere|atmospheric|merra-?2|m2t[1m]\w*|mod08\w*|myd08\w*|"
+    r"mod06\w*|myd06\w*|aerosol\w*|cloud[\s_-]optical|geopotential|ceres|gpm|chirps)\b",
+    re.IGNORECASE,
+)
+_URBAN_MASKED_PRODUCTS_RE = re.compile(r"\b(?:mod16a2|myd16a2)\b", re.IGNORECASE)
+_SCALE_TOKEN = re.compile(
+    r"(?<![\w./+-])(?P<number>\d+(?:\.\d+)?|\.\d+)(?:\s*/\s*(?P<den>\d+))?"
+    r"\s*-?\s*(?P<unit>deg(?:ree)?s?|°|km|kilometers?|m|meters?)(?!\w)", re.I)
+_SCALE_CONTEXT = r"(?:spatial resolution|resolution|pixel size|grid spacing|cell size|gsd|SIN grid|grid|pixels?|cells?)"
+_METERS_PER_DEGREE = 111000.0
+
+
+_CANONICAL_CAPABILITY_OBSERVABLES: Tuple[Tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:vegetation[\s_-]indic\w*|ndvi|evi)\b", re.IGNORECASE), "vegetation_index"),
+    (re.compile(r"\b(?:land[\s_-]cover|lulc)\b", re.IGNORECASE), "land_cover"),
+    (re.compile(r"\b(?:evapotranspiration|latent[\s_-]heat)\b", re.IGNORECASE), "evapotranspiration"),
+    (re.compile(r"\b(?:gross[\s_-]primary[\s_-]product\w*|gpp|npp)\b", re.IGNORECASE), "gross_primary_productivity"),
+    (re.compile(r"\b(?:soil[\s_-]moisture)\b", re.IGNORECASE), "soil_moisture"),
+    (re.compile(r"\b(?:precipitation|rainfall)\b", re.IGNORECASE), "precipitation"),
+    (re.compile(r"\b(?:sea[\s_-]surface[\s_-]temperature|sst)\b", re.IGNORECASE), "sea_surface_temperature"),
+    (re.compile(r"\b(?:land[\s_-]surface[\s_-]temperature|lst)\b", re.IGNORECASE), "land_surface_temperature"),
+    (re.compile(r"\b(?:temperature[\s_-]anomaly|air[\s_-]temperature)\b", re.IGNORECASE), "temperature"),
+    (re.compile(r"\b(?:crop[\s_-]yield|yield)\b", re.IGNORECASE), "crop_yield"),
+    (re.compile(r"\b(?:species[\s_-]distribution)\b", re.IGNORECASE), "species_distribution"),
+    (re.compile(r"\b(?:elevation|dem|topograph\w*)\b", re.IGNORECASE), "elevation"),
+)
+_NOISY_OBSERVABLE_TITLE_RE = re.compile(
+    r"(?:/|\[deprecated\]|\bv\d{2,3}\b|\b\d+(?:\.\d+)?\s*(?:m|km|day)\b)",
+    re.IGNORECASE,
+)
+_RAW_BAND_OR_ENUM_RE = re.compile(
+    r"^(?:b\d+|band_?\d+|sur_refl_\w+|.*_?qa|no_?data|non_residential|open_space|"
+    r"atomistic|informal_subdivision|formal_subdivision|housing_project|road_lulc|road)$",
+    re.IGNORECASE,
+)
+
+
+def _iter_dataset_containers(payload: Any) -> List[Dict[str, Any]]:
+    """Collect distinct dict containers across base_dataset, dataset_portrait, and components."""
+    if not isinstance(payload, dict):
+        return []
+    containers: List[Dict[str, Any]] = []
+    seen: set[int] = set()
+    queue: List[Dict[str, Any]] = [payload]
+
+    while queue:
+        node = queue.pop(0)
+        node_id = id(node)
+        if node_id in seen:
+            continue
+        seen.add(node_id)
+        containers.append(node)
+
+        for key in (
+            "base_dataset",
+            "data_description",
+            "enriched_data_description",
+            "resolved_profile_context",
+            "source_description",
+            "analysis",
+            "stac_metadata_summary",
+            "detail",
+            "portrait",
+            "source_metadata",
+        ):
+            child = node.get(key)
+            if isinstance(child, dict) and id(child) not in seen:
+                queue.append(child)
+
+        for list_key in ("dataset_components", "components", "component_portraits"):
+            items = node.get(list_key)
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict) and id(item) not in seen:
+                        queue.append(item)
+    return containers
+
+
+def _collect_text_fragments(payload: Any, limit: int = 32) -> str:
+    """Collect compact text fragments across dataset_portrait, components, and candidate cards."""
+    parts: List[str] = []
+    seen_texts: set[str] = set()
+    text_keys = (
+        "dataset_name",
+        "name",
+        "title",
+        "topic",
+        "id",
+        "domain",
+        "physical_domain",
+        "observable",
+        "product_family",
+        "description",
+        "keywords",
+        "dataset_family",
+        "required_roles",
+        "short_name",
+        "role",
+    )
+
+    def _add_value(value: Any) -> None:
+        if len(parts) >= limit:
+            return
+        if isinstance(value, str):
+            text = value.strip()[:400]
+            if text and text not in seen_texts:
+                seen_texts.add(text)
+                parts.append(text)
+        elif isinstance(value, list):
+            for item in value[:8]:
+                _add_value(item)
+
+    for container in _iter_dataset_containers(payload):
+        for key in text_keys:
+            if key in container:
+                _add_value(container.get(key))
+        if len(parts) >= limit:
+            break
+    return " ".join(parts)
+
+
+def infer_dataset_physical_domain(payload: Any) -> str:
+    """Infer physical domain (`marine`, `terrestrial`, `urban`, `cryosphere`, `atmosphere`, or ``)."""
+    if not isinstance(payload, dict):
+        return ""
+    for container in _iter_dataset_containers(payload):
+        for key in ("physical_domain", "domain"):
+            raw = container.get(key)
+            if isinstance(raw, str) and raw.strip():
+                normalized = _PHYSICAL_DOMAIN_ALIASES.get(raw.strip().casefold())
+                if normalized:
+                    return normalized
+
+    text = _collect_text_fragments(payload)
+    if not text:
+        return ""
+    has_marine = bool(_MARINE_DOMAIN_RE.search(text))
+    has_land = bool(_LAND_ONLY_DOMAIN_RE.search(text))
+    has_urban = bool(_URBAN_MICROSCALE_RE.search(text))
+    has_cryo = bool(_CRYOSPHERE_DOMAIN_RE.search(text))
+    has_atmo = bool(_ATMOSPHERE_DOMAIN_RE.search(text))
+
+    if has_urban and not has_marine:
+        return "urban"
+    if has_marine and not has_land:
+        return "marine"
+    if has_land and not has_marine:
+        return "terrestrial"
+    if has_cryo and not has_land:
+        return "cryosphere"
+    if has_atmo:
+        return "atmosphere"
+    return ""
+
+
+def _parse_any_resolution_meters(value: Any) -> Optional[float]:
+    """Parse numeric meters, string `m`/`km` values, degree resolutions, or numeric lists."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value > 0 else None
+    if isinstance(value, list):
+        parsed = [_parse_any_resolution_meters(item) for item in value]
+        positives = [v for v in parsed if v is not None and v > 0]
+        return min(positives) if positives else None
+    text = str(value).strip()
+    if not text:
+        return None
+    match = _SCALE_TOKEN.fullmatch(text)
+    return _scale_value(match) if match else _text_scale(text)[0]
+
+
+def _scale_value(match):
+    unit = match["unit"].lower()
+    den = int(match["den"] or 1)
+    if not den or not float(match["number"]):
+        return None
+    factor = _METERS_PER_DEGREE if unit.startswith(("deg", "°")) else (1000 if unit.startswith("k") else 1)
+    return float(match["number"]) / den * factor
+
+
+def _text_scale(text):
+    for match in _SCALE_TOKEN.finditer(text):
+        left, right = text[:match.start()], text[match.end():]
+        if re.match(r"\s*(?:[NSEW]|north|south|east|west|latitude|longitude)\b", right, re.I):
+            continue
+        if (re.search(r"\b" + _SCALE_CONTEXT + r"\s*(?:(?:of|is|at|[:=])\s*)?$", left, re.I)
+                or re.match(r"[\s-]*" + _SCALE_CONTEXT + r"\b", right, re.I)
+                or (match["den"] and re.match(r"\s+daily\b", right, re.I))):
+            return _scale_value(match), match.group()
+    return None, None
+
+
+def resolution_evidence(payload):
+    """Keep the native value and field alongside any approximate metre conversion."""
+    if not isinstance(payload, dict):
+        return {}
+    containers = [("", payload)] + [(k+".", payload[k]) for k in (
+        "detail", "data_description", "enriched_data_description", "resolved_profile_context",
+        "source_description", "analysis", "stac_metadata_summary") if isinstance(payload.get(k), dict)]
+    for prefix, container in containers:
+        for key in ("spatial_resolution_m", "spatial_resolution", "resolution", "gsd"):
+            raw = container.get(key)
+            value = _parse_any_resolution_meters(raw)
+            if value:
+                return dict(field=prefix+key, raw=raw, meters=value)
+        bands = container.get("bands")
+        if isinstance(bands, list):
+            evidence = [dict(band=b.get("name"), raw=b.get("gsd"), meters=v)
+                        for b in bands if isinstance(b, dict) and (v := _parse_any_resolution_meters(b.get("gsd")))]
+            if evidence:
+                values = {b["meters"] for b in evidence}
+                return dict(field=prefix+"bands", bands=evidence, meters=values.pop() if len(values)==1 else None)
+    for prefix, container in containers:
+        for key in ("title", "dataset_name", "name", "topic", "description"):
+            value, raw = _text_scale(str(container.get(key) or ""))
+            if value:
+                return dict(field=prefix+key, raw=raw, meters=value)
+    return {}
+
+
+def extract_dataset_resolution_meters(payload: Any) -> Optional[float]:
+    return resolution_evidence(payload).get("meters")
+
+
+def extract_task_resolution_bounds_meters(
+    dataset_info: Optional[Dict[str, Any]],
+) -> Tuple[Optional[float], Optional[float]]:
+    """Return (finest_m, coarsest_m) across the base dataset and any composite components."""
+    if not isinstance(dataset_info, dict):
+        return None, None
+    values: List[float] = []
+    for item in _iter_dataset_containers(dataset_info):
+        res = extract_dataset_resolution_meters(item)
+        if res is not None:
+            values.append(res)
+    if not values:
+        return None, None
+    return min(values), max(values)
+
+
+def _candidate_physical_quantity_text(candidate: Dict[str, Any], queries: List[str]) -> str:
+    def labels(value: Any) -> List[str]:
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, list):
+            return [label for element in value for label in labels(element)]
+        if isinstance(value, dict):
+            return [
+                label
+                for key in ("id", "name", "title", "label", "description", "observable")
+                for label in labels(value.get(key))
+            ]
+        return []
+
+    parts: List[str] = []
+    normalized_queries = {" ".join(query.casefold().split()) for query in queries}
+    for container in _iter_dataset_containers(candidate):
+        for field in ("title", "dataset_name", "name", "description", "bands", "physical_variables"):
+            parts.extend(labels(container.get(field)))
+        for observable in labels(container.get("observable")):
+            # Scout cards echo their retrieval query in the top-level observable field.
+            if (
+                container is candidate
+                and "retrieval_axis" in candidate
+                and " ".join(observable.casefold().split()) in normalized_queries
+            ):
+                continue
+            parts.append(observable)
+    return " | ".join(parts)
+
+
+def _is_temporal_bridging_timeseries_candidate(candidate: Dict[str, Any]) -> bool:
+    """Return True when a non-deprecated candidate supplies multi-date time-series observations."""
+    title = str(candidate.get("title") or "").casefold()
+    if "[deprecated]" in title:
+        return False
+    detail = candidate.get("detail") if isinstance(candidate.get("detail"), dict) else {}
+    ctype = str(candidate.get("type") or detail.get("type") or "").strip().lower()
+    cadence = candidate.get("cadence") or detail.get("cadence")
+    if ctype != "image_collection" and not cadence:
+        return False
+    extent = candidate.get("temporal_extent") or detail.get("temporal_extent")
+    if isinstance(extent, list) and len(extent) >= 2:
+        s = str(extent[0] or "").strip()[:10]
+        e = str(extent[1] or "").strip()[:10]
+        if s and e and s == e:
+            return False
+    return True
+
+
+def filter_candidate_datasets(
+    candidates: Any,
+    dataset_info: Optional[Dict[str, Any]],
+    *,
+    max_scale_ratio: float = 20.0,
+    max_urban_resolution_m: float = 1000.0,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Drop explicit physical-quantity, physical-domain, or spatial-scale conflicts.
+
+    Unknown domains or missing resolutions fail open so incomplete catalog cards
+    are not discarded without positive evidence of conflict.
+    """
+    if not isinstance(candidates, list):
+        return [], []
+
+    task_domain = infer_dataset_physical_domain(dataset_info or {})
+    task_finest_m, task_coarsest_m = extract_task_resolution_bounds_meters(dataset_info)
+    kept: List[Dict[str, Any]] = []
+    rejected: List[Dict[str, Any]] = []
+
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        reasons: List[str] = []
+        cand_domain = infer_dataset_physical_domain(candidate)
+        cand_text = _collect_text_fragments(candidate, limit=12)
+        cand_res_m = extract_dataset_resolution_meters(candidate)
+
+        queries = [
+            candidate[key] for key in ("retrieval_query", "query")
+            if isinstance(candidate.get(key), str) and candidate[key].strip()
+        ]
+        if queries:
+            unclosed = check_physical_quantity_closure(
+                " | ".join(queries), _candidate_physical_quantity_text(candidate, queries)
+            )
+            reasons.extend(f"physical_quantity_semantic_unclosed:{quantity}" for quantity in unclosed)
+
+        if task_domain == "marine":
+            if cand_domain in {"terrestrial", "urban"} or _LAND_ONLY_DOMAIN_RE.search(cand_text):
+                reasons.append("physical_domain_mismatch:marine_task_rejects_land_dataset")
+        elif task_domain == "terrestrial":
+            if cand_domain == "marine":
+                reasons.append("physical_domain_mismatch:terrestrial_task_rejects_marine_dataset")
+        elif task_domain == "urban":
+            if cand_domain == "marine":
+                reasons.append("physical_domain_mismatch:urban_task_rejects_marine_dataset")
+            if _URBAN_MASKED_PRODUCTS_RE.search(cand_text):
+                reasons.append("physical_domain_mismatch:urban_task_rejects_urban_masked_product")
+            if cand_res_m is not None and cand_res_m > max_urban_resolution_m:
+                reasons.append(
+                    f"spatial_scale_mismatch:urban_resolution_{cand_res_m:g}m_exceeds_{max_urban_resolution_m:g}m"
+                )
+
+        if (
+            task_finest_m is not None
+            and task_coarsest_m is not None
+            and cand_res_m is not None
+        ):
+            ratio_limit = 10.0 if task_finest_m <= 100.0 else max_scale_ratio
+            ratio = cand_res_m / task_coarsest_m  # Finer inputs can be aggregated.
+            allows_temporal_bridge = (
+                task_domain != "urban"
+                and cand_res_m > task_coarsest_m
+                and cand_res_m <= 30000.0
+                and _is_temporal_bridging_timeseries_candidate(candidate)
+            )
+            if ratio > ratio_limit and not allows_temporal_bridge:
+                reasons.append(
+                    f"spatial_scale_mismatch:ratio_{ratio:.1f}x_exceeds_{ratio_limit:.1f}x"
+                )
+
+        if reasons:
+            rejected.append({
+                "id": str(candidate.get("id") or ""),
+                "title": str(candidate.get("title") or ""),
+                "reasons": reasons,
+            })
+        else:
+            kept.append(candidate)
+
+    return kept, rejected
+
+
+def _format_cadence_summary(cadence: Any) -> str:
+    if isinstance(cadence, dict):
+        unit = str(cadence.get("unit") or "").strip()
+        interval = cadence.get("interval")
+        if unit and interval is not None:
+            return f"{interval} {unit}".strip()
+        return unit
+    return str(cadence or "").strip()
+
+
+def _extract_base_dataset_tokens(dataset_info: Optional[Dict[str, Any]]) -> set[str]:
+    """Collect short product codes / catalog IDs belonging to the base dataset itself."""
+    tokens: set[str] = set()
+    if not isinstance(dataset_info, dict):
+        return tokens
+    for container in _iter_dataset_containers(dataset_info):
+        for key in ("dataset_id", "id", "short_name", "source", "data_path"):
+            raw = str(container.get(key) or "").strip()
+            if not raw or raw.startswith("COMPOSITE:"):
+                continue
+            low = raw.casefold()
+            tokens.add(low)
+            for part in re.split(r"[:/]", low):
+                part = part.strip()
+                if not part or part in {"nasa_cmr", "gee_official", "gee_community", "gee"}:
+                    continue
+                tokens.add(part)
+                stem = re.sub(r"_\d{3}$", "", part)
+                if len(stem) >= 4:
+                    tokens.add(stem)
+    return tokens
+
+
+def _is_base_dataset_candidate(candidate: Dict[str, Any], base_tokens: set[str]) -> bool:
+    """Return True when a candidate entry duplicates the base dataset rather than external data."""
+    axis = str(candidate.get("retrieval_axis") or "").strip()
+    axes = [str(a).strip() for a in (candidate.get("retrieval_axes") or []) if str(a).strip()]
+    if axis == "base_dataset" and (not axes or set(axes) <= {"base_dataset", "observable_component", "validation_reference"}):
+        # 只有显式是底座检索命中（且命中 id/title 匹配底座产品，或完全只有 base_dataset 轴）时才视为底座占位
+        if not axes or set(axes) == {"base_dataset"}:
+            return True
+    if not base_tokens:
+        return False
+    cand_id = str(candidate.get("id") or "").strip().casefold()
+    cand_title = str(candidate.get("title") or "").strip().casefold()
+    for tok in base_tokens:
+        if len(tok) < 4:
+            continue
+        if cand_id == tok or cand_id.endswith("/" + tok) or cand_id.startswith(tok + "/"):
+            return True
+        if re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", cand_title):
+            return True
+    return False
+
+
+def _normalize_capability_observable(raw_label: Any) -> str:
+    """Keep high-level physical variables; drop raw band codes, enum subclasses, and product titles."""
+    label = str(raw_label or "").strip()
+    if not label or _RAW_BAND_OR_ENUM_RE.match(label):
+        return ""
+    is_noisy = bool(_NOISY_OBSERVABLE_TITLE_RE.search(label)) or len(label.split()) > 4
+    if is_noisy:
+        for pattern, canonical in _CANONICAL_CAPABILITY_OBSERVABLES:
+            if pattern.search(label):
+                return canonical
+        return ""
+    return label
+
+
+def build_candidate_capability_summary(
+    candidates: Any,
+    dataset_info: Optional[Dict[str, Any]],
+    *,
+    max_observables: int = 24,
+) -> Dict[str, Any]:
+    """Aggregate filtered external dataset affordances without exposing catalog IDs/titles.
+
+    Used at idea generation time so models stay aware of verifiable external
+    capabilities and scale/domain bounds without shopping from a product catalog.
+    """
+    kept, rejected = filter_candidate_datasets(candidates, dataset_info)
+    if not kept and not rejected:
+        return {}
+
+    base_tokens = _extract_base_dataset_tokens(dataset_info)
+    external_kept = [
+        item for item in kept if not _is_base_dataset_candidate(item, base_tokens)
+    ]
+
+    domains: set[str] = set()
+    observables: List[str] = []
+    seen_obs: set[str] = set()
+    resolutions_m: List[float] = []
+    cadences: set[str] = set()
+    starts: List[str] = []
+    ends: List[str] = []
+
+    for item in external_kept:
+        domain = infer_dataset_physical_domain(item)
+        if domain:
+            domains.add(domain)
+        res_m = extract_dataset_resolution_meters(item)
+        if res_m is not None:
+            resolutions_m.append(res_m)
+
+        detail = item.get("detail") if isinstance(item.get("detail"), dict) else {}
+        cadence_str = _format_cadence_summary(item.get("cadence") or detail.get("cadence"))
+        if cadence_str:
+            cadences.add(cadence_str)
+        extent = item.get("temporal_extent") or detail.get("temporal_extent")
+        if isinstance(extent, list) and len(extent) >= 2:
+            if isinstance(extent[0], str) and extent[0].strip():
+                starts.append(extent[0].strip()[:10])
+            if isinstance(extent[1], str) and extent[1].strip():
+                ends.append(extent[1].strip()[:10])
+
+        raw_obs: List[Any] = []
+        for field in ("observable", "physical_variables", "physical_domain_variables"):
+            val = item.get(field) or detail.get(field)
+            if isinstance(val, list):
+                raw_obs.extend(val)
+            elif val:
+                raw_obs.append(val)
+        for obs in raw_obs:
+            label = _normalize_capability_observable(obs)
+            key = label.casefold()
+            if label and key not in seen_obs and len(observables) < max_observables:
+                seen_obs.add(key)
+                observables.append(label)
+
+    summary: Dict[str, Any] = {
+        "eligible_candidate_count": len(external_kept),
+        "filtered_out_count": len(rejected),
+        "allowed_scientific_roles": [
+            "confound_control",
+            "mechanism_discriminator",
+            "bridge_table",
+        ],
+    }
+    if domains:
+        summary["physical_domains"] = sorted(domains)
+    if observables:
+        summary["available_observables"] = observables
+    if resolutions_m:
+        summary["spatial_resolution_range_m"] = [min(resolutions_m), max(resolutions_m)]
+    if cadences:
+        summary["available_cadences"] = sorted(cadences)
+    if starts or ends:
+        summary["temporal_coverage_span"] = [
+            min(starts) if starts else "",
+            max(ends) if ends else "",
+        ]
+    return summary
 
 
 # ── 算法可达性 deterministic 检测 ────────────────────────────────────────
@@ -860,6 +1443,7 @@ def build_compact_dataset_description(dataset_info: Dict[str, Any]) -> str:
         "dataset_name",
         "source_dataset_capability",
         "dataset_features",
+        "dataset_claim_assessments",
         "dataset_feature_contract",
         "idea_generation_constraint",
         "temporal_coverage",
@@ -1665,3 +2249,1329 @@ def validate_replan_resolution(result: Dict[str, Any], context: Dict[str, Any]) 
         return {"checked": True, "passed": True, "degraded": True, "issues": issues}
 
     return {"checked": True, "passed": False, "issues": issues}
+
+
+# ── 科学检验设计、时空尺度适配、循环代理与禁降格通用检查 ─────────────────────
+
+_CONTENT_STOPWORDS = frozenset({
+    "about", "above", "across", "after", "against", "along", "also", "among",
+    "analysis", "apply", "applying", "assess", "based", "because", "before",
+    "between", "both", "calculate", "check", "checking", "compare", "comparing",
+    "compute", "computing", "condition", "confirm", "data", "dataset", "datasets",
+    "define", "defined", "derive", "derived", "describe", "design", "determine",
+    "does", "during", "each", "effect", "ensure", "evaluate", "evaluating",
+    "evidence", "examine", "expected", "explicit", "extract", "field", "fields",
+    "final", "from", "given", "group", "groups", "have", "high", "hypothesis",
+    "identify", "input", "inputs", "into", "item", "layer", "level", "Load",
+    "load", "loading", "make", "measure", "measured", "method", "model", "more",
+    "must", "name", "need", "needed", "node", "nodes", "null", "observed",
+    "only", "operation", "other", "outcome", "output", "outputs", "over",
+    "perform", "plan", "predict", "prediction", "predictions", "primary",
+    "produce", "produced", "provide", "provided", "record", "records", "region",
+    "relationship", "report", "required", "result", "results", "role", "rule",
+    "same", "scale", "select", "selected", "series", "should", "signal", "source",
+    "spatial", "specify", "state", "stated", "step", "steps", "study", "such",
+    "support", "table", "target", "task", "temporal", "test", "testing", "than",
+    "that", "their", "them", "then", "there", "these", "this", "those", "through",
+    "time", "tool", "tools", "trace", "type", "unit", "units", "used", "using",
+    "valid", "validate", "validation", "value", "values", "variable", "variables",
+    "verify", "versus", "when", "where", "whether", "which", "while", "with",
+    "within", "without", "would",
+})
+
+_STATIC_PHYSIOGRAPHIC_RE = re.compile(
+    r"\b(?:srtm|merit[\s_-]?hydro|hydrosheds|aster[\s_-]?gdem|copernicus[\s_-]?dem|"
+    r"nasadem|alos[\s_-]?dsm|elevation|digital[\s_-]+elevation|topograph\w*|"
+    r"terrain[\s_-]+slope|bathymetr\w*|soilgrids|litholog\w*|bedrock|geolog\w*|"
+    r"watershed[\s_-]+boundar\w*|basin[\s_-]+boundar\w*|catchment[\s_-]+boundar\w*|"
+    r"administrative[\s_-]+boundar\w*|coastline)\b",
+    re.IGNORECASE,
+)
+
+_YEAR_OR_ISO_DATE_RE = re.compile(
+    r"\b((?:19|20)\d{2})(?:-(0[1-9]|1[0-2])(?:-([0-2]\d|3[01]))?)?\b"
+)
+_PRESENT_TOKEN_RE = re.compile(r"\b(?:present|current|now|ongoing)\b", re.IGNORECASE)
+
+_CADENCE_UNIT_DAYS: Dict[str, float] = {
+    "hour": 1.0 / 24.0,
+    "hours": 1.0 / 24.0,
+    "hourly": 1.0 / 24.0,
+    "day": 1.0,
+    "days": 1.0,
+    "daily": 1.0,
+    "month": 30.0,
+    "months": 30.0,
+    "monthly": 30.0,
+    "year": 365.25,
+    "years": 365.25,
+    "yearly": 365.25,
+    "annual": 365.25,
+}
+
+_QUANTILE_STRATIFY_RE = re.compile(
+    r"(?:top|bottom|upper|lower|high|low)?\s*(?:\d+(?:st|nd|rd|th))?\s*"
+    r"(?:percentile|quartile|tercile|decile|quantile|median\s+split|threshold\s+split)s?"
+    r"\s*(?:\([^)]*\))?\s*of\s+"
+    r"([a-z0-9_][a-z0-9_\-\s]{1,45}?)(?=[.,;)\]]|\s+(?:and|or|within|across|for|to|as|in)\b|$)",
+    re.IGNORECASE,
+)
+_OUTCOME_COMPARE_RE = re.compile(
+    r"\b(?:compare|comparing|t-test|two-sample|mann-whitney|wilcoxon|anova|kruskal|"
+    r"test(?:ing)?\s+(?:whether|the\s+mean|difference\s+in)|difference\s+in|regress(?:ing)?)\s+"
+    r"([^.;\n]+?)(?=\s+\b(?:across|between|among|against|vs\.?|versus|by|on)\b|[.;\n]|$)",
+    re.IGNORECASE,
+)
+_SELF_REFERENTIAL_PROXY_VALIDATION_RE = re.compile(
+    r"\b(?:validat\w*|verif\w*|confirm\w*|establish\w*|judg\w*)\b[^.;\n]{0,90}\bproxy\b[^.;\n]{0,90}"
+    r"\b(?:(?:by\s+whether|whether|if|when)\s+(?:the\s+)?(?:(?:main|primary|core|downstream)\s+)?"
+    r"(?:hypothesis(?:\s+test)?|claim(?:\s+test)?|main\s+test)\b|"
+    r"(?:via|by|using|from|through)\s+(?:the\s+)?(?:significant\s+|significance\s+of\s+(?:the\s+)?)?"
+    r"(?:(?:main|primary|core|downstream)\s+)?(?:hypothesis\s+test|main\s+test)\b|"
+    r"if\s+p\s*<\s*0\.0?\d+\s+in\s+(?:the\s+)?(?:main|primary|hypothesis)\s+test\b|"
+    r"(?:by|via|if|when)\s+significant\s+(?:correlation|association|regression)\s+with\s+(?:the\s+)?"
+    r"(?:target|dependent|test|evaluated)\s+(?:outcome|variable|response)\b)|"
+    r"\b(?:hypothesis\s+test\s+significance|significant\s+(?:main|hypothesis)\s+test(?:\s+result)?)\b"
+    r"[^.;\n]{0,70}\b(?:validates?|confirms?|verifies?|establishes?)\s+(?:the\s+)?proxy\b",
+    re.IGNORECASE,
+)
+_SAME_SAMPLE_PROXY_LEAKAGE_RE = re.compile(
+    r"\b(?:calibrat\w*|fit(?:ting)?|train(?:ing)?|construct\w*|defin\w*|tune|tuning)\b[^.;\n]{0,90}"
+    r"\bproxy\b[^.;\n]{0,90}\b(?:using|against|from|on|to)\s+(?:the\s+)?"
+    r"(?:full|entire|same|unsplit|all|whole)\s+(?:test\s+|evaluation\s+|target\s+)?"
+    r"(?:outcome|target|response|sample|dataset|observations)\b|"
+    r"\bproxy\s+(?:is|was|be)\s+(?:calibrated|fitted|fit|trained|tuned)\b[^.;\n]{0,90}"
+    r"\b(?:using|against|from|on|to)\s+(?:the\s+)?(?:full|entire|same|unsplit|all|whole)\s+"
+    r"(?:test\s+|evaluation\s+|target\s+)?(?:outcome|target|response|sample|dataset|observations)\b",
+    re.IGNORECASE,
+)
+_DERIVED_FROM_TARGET_PROXY_RE = re.compile(
+    r"\b(?:defin\w*|construct\w*|comput\w*|deriv\w*|build\w*|calculat\w*|form\w*)\b[^.;\n]{0,80}"
+    r"\bproxy\b[^.;\n]{0,80}\b(?:directly\s+from|from|as\s+a\s+(?:function|transformation|ratio|rescaling|combination)\s+of|"
+    r"by\s+(?:rescaling|normalizing|standardizing|transforming)|as\s+(?:normalized|rescaled|standardized)|"
+    r"from\s+(?:quantiles|percentiles|residuals|thresholds)\s+of)\s+(?:the\s+)?"
+    r"(?:(?:target|dependent|test|evaluated)\s+(?:outcome|variable|response|series)|outcome\s+variable)\b|"
+    r"\bproxy\s+(?:is|was|be)\s+(?:defined|constructed|computed|derived|built|calculated|rescaled|normalized)\b"
+    r"[^.;\n]{0,80}\b(?:directly\s+from|from|as\s+a\s+(?:function|transformation|ratio|rescaling)\s+of|"
+    r"by\s+(?:rescaling|normalizing|standardizing|transforming))\s+(?:the\s+)?"
+    r"(?:(?:target|dependent|test|evaluated)\s+(?:outcome|variable|response|series)|outcome\s+variable)\b",
+    re.IGNORECASE,
+)
+_OUT_OF_SAMPLE_SPLIT_RE = re.compile(
+    r"\b(?:held[\s_-]?out|hold[\s_-]?out|out[\s_-]?of[\s_-]?(?:sample|fold)|cross[\s_-]?valid\w*|"
+    r"leave[\s_-]?one[\s_-]?out|train[\s/\-]+test\s+split|calibration[\s/\-]+validation\s+split|"
+    r"spatial\s+block\s+split|disjoint\s+(?:period|window|sample|subset|sites?|stations?)|"
+    r"independent\s+(?:reference|stations?|sites?|gauges?|towers?|validation|subset|sample|channel|band|sensor)|"
+    r"separate\s+(?:calibration|validation|held[\s_-]?out))\b",
+    re.IGNORECASE,
+)
+_CLAUSE_SPLIT_RE = re.compile(
+    r"[.;\n!?]+|\b(?:instead(?:\s+of)?|rather\s+than|whereas|but\s+(?:instead|rather)?)\b",
+    re.IGNORECASE,
+)
+_CLAUSE_NEGATION_RE = re.compile(
+    r"\b(?:not|never|no|neither|nor|cannot|can't|don't|doesn't|mustn't|shouldn't|won't|didn't|isn't|aren't|"
+    r"without|avoid\w*|forbid\w*|prohibit\w*|reject\w*|exclud\w*|prevent\w*|refus\w*|refrain\w*|"
+    r"independent\s+of|separate\s+from|other\s+than)\b",
+    re.IGNORECASE,
+)
+_INDEPENDENT_CHANNEL_RE = re.compile(
+    r"\b(?:(?:independent|orthogonal|separate|distinct|different)\s+"
+    r"(?:band|channel|sensor|spectral\s+band|wavelength|instrument|variable|radiometric\s+channel)|"
+    r"qa\s+(?:bitmask|band|flag|layer))\b",
+    re.IGNORECASE,
+)
+
+
+def _has_affirmative_match(pattern: re.Pattern[str], text: str) -> bool:
+    """Return True only when `pattern` matches in a clause without explicit negation."""
+    if not text:
+        return False
+    for clause in _CLAUSE_SPLIT_RE.split(text):
+        clause_stripped = clause.strip()
+        if not clause_stripped:
+            continue
+        for match in pattern.finditer(clause_stripped):
+            prefix = clause_stripped[max(0, match.start() - 80) : match.start()]
+            # Also check negation inside the leading predicate of the match (e.g. 'proxy is not validated by...')
+            matched_text = match.group(0)
+            pivot = re.search(r"\b(?:by|via|using|from|against|on|if|when|whether|as)\b", matched_text, re.IGNORECASE)
+            predicate_head = matched_text[: pivot.start()] if pivot else matched_text[:40]
+            if _CLAUSE_NEGATION_RE.search(prefix) or _CLAUSE_NEGATION_RE.search(predicate_head):
+                continue
+            return True
+    return False
+_EXPLICIT_CLAIM_DOWNGRADE_RE = re.compile(
+    r"\b(?:downgrad(?:e|ing)\s+(?:the\s+)?(?:(?:causal|mechanistic|accepted)\s+)?(?:claim|hypothesis|inference)|"
+    r"weaken(?:ing)?\s+(?:the\s+)?(?:claim|hypothesis|causal)|"
+    r"narrow(?:ing)?\s+(?:the\s+)?(?:claim|hypothesis)\s+to\s+(?:a\s+)?(?:purely\s+)?descriptive|"
+    r"replace\s+(?:the\s+)?(?:mechanistic|causal|accepted)\s+(?:claim|hypothesis|test)\s+with\s+(?:a\s+)?descriptive|"
+    r"coarsen(?:ing)?\s+(?:the\s+)?(?:target\s+scale|claim\s+scale|study\s+scale)\s+to\s+(?:match|fit|accommodate)|"
+    r"abandon(?:ing)?\s+(?:the\s+)?(?:mechanism|causal\s+claim|falsification)|"
+    r"substitute\s+(?:a\s+)?weaker\s+(?:surrogate|descriptive)\s+claim|"
+    r"cannot\s+test\s+the\s+accepted\s+hypothesis[,\s]+so\s+(?:instead\s+)?(?:report|summarize|describe))\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_content_stem(token: str) -> str:
+    word = token.strip().lower()
+    for suffix in ("ization", "isation", "ing", "ed", "es", "s"):
+        if len(word) > len(suffix) + 3 and word.endswith(suffix):
+            return word[: -len(suffix)]
+    return word
+
+
+def extract_content_tokens(value: Any, *, min_len: int = 4) -> set[str]:
+    """Extract normalized domain-agnostic content stems from text or structured JSON."""
+    if value is None:
+        return set()
+    if not isinstance(value, str):
+        value = json.dumps(value, ensure_ascii=False)
+    tokens: set[str] = set()
+    for raw in re.findall(r"[a-zA-Z][a-zA-Z0-9_]{2,}", value.lower()):
+        for part in raw.split("_"):
+            if len(part) < min_len or part in _CONTENT_STOPWORDS:
+                continue
+            stem = normalize_content_stem(part)
+            if len(stem) >= 3 and stem not in _CONTENT_STOPWORDS:
+                tokens.add(stem)
+    return tokens
+
+
+def compute_dag_ancestors(steps: Any) -> Dict[int, set[int]]:
+    """Return {step_id: {upstream_step_ids_including_self}} over explicit step_output edges."""
+    if not isinstance(steps, list):
+        return {}
+    producer_by_output: Dict[str, int] = {}
+    valid_ids: set[int] = set()
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        sid = step.get("id")
+        if not isinstance(sid, int) or isinstance(sid, bool):
+            continue
+        valid_ids.add(sid)
+        for out in step.get("outputs") or []:
+            if isinstance(out, dict) and str(out.get("id") or "").strip():
+                producer_by_output[str(out["id"]).strip()] = sid
+
+    parents: Dict[int, set[int]] = {sid: set() for sid in valid_ids}
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        sid = step.get("id")
+        if not isinstance(sid, int) or isinstance(sid, bool) or sid not in valid_ids:
+            continue
+        for inp in step.get("inputs") or []:
+            if not isinstance(inp, dict) or inp.get("source_kind") != "step_output":
+                continue
+            prod = producer_by_output.get(str(inp.get("source_id") or "").strip())
+            if prod is not None and prod != sid:
+                parents[sid].add(prod)
+
+    ancestors: Dict[int, set[int]] = {}
+    for sid in valid_ids:
+        visited: set[int] = {sid}
+        stack = list(parents.get(sid, ()))
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            stack.extend(parents.get(cur, ()))
+        ancestors[sid] = visited
+    return ancestors
+
+
+def _normalize_date_bound(raw: Any, *, is_end: bool) -> Optional[str]:
+    if raw is None or isinstance(raw, bool):
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if is_end and _PRESENT_TOKEN_RE.fullmatch(text):
+        return "2099-12-31"
+    m = _YEAR_OR_ISO_DATE_RE.search(text)
+    if not m:
+        return None
+    year = m.group(1)
+    month = m.group(2) or ("12" if is_end else "01")
+    if m.group(3):
+        day = m.group(3)
+    elif is_end:
+        day = "28" if month == "02" else ("30" if month in {"04", "06", "09", "11"} else "31")
+    else:
+        day = "01"
+    return f"{year}-{month}-{day}"
+
+
+def _parse_temporal_value(value: Any) -> Optional[Tuple[str, str]]:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, dict):
+        start = _normalize_date_bound(
+            value.get("start") or value.get("start_date") or value.get("begin"),
+            is_end=False,
+        )
+        end_raw = value.get("end") or value.get("end_date") or value.get("finish")
+        end = (
+            "2099-12-31"
+            if end_raw is None and start is not None and _PRESENT_TOKEN_RE.search(json.dumps(value))
+            else _normalize_date_bound(end_raw, is_end=True)
+        )
+        if start and end and start <= end:
+            return (start, end)
+        interval = value.get("interval")
+        if isinstance(interval, list) and interval:
+            inner = interval[0] if isinstance(interval[0], list) else interval
+            return _parse_temporal_value(inner)
+        return None
+    if isinstance(value, (list, tuple)) and len(value) >= 2:
+        start = _normalize_date_bound(value[0], is_end=False)
+        end = "2099-12-31" if value[1] is None and start else _normalize_date_bound(value[1], is_end=True)
+        if start and end and start <= end:
+            return (start, end)
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        matches = list(_YEAR_OR_ISO_DATE_RE.finditer(text))
+        has_present = bool(_PRESENT_TOKEN_RE.search(text))
+        if len(matches) >= 2:
+            start = _normalize_date_bound(matches[0].group(0), is_end=False)
+            end = "2099-12-31" if has_present else _normalize_date_bound(matches[-1].group(0), is_end=True)
+            if start and end and start <= end:
+                return (start, end)
+        elif len(matches) == 1 and has_present:
+            start = _normalize_date_bound(matches[0].group(0), is_end=False)
+            if start:
+                return (start, "2099-12-31")
+        elif len(matches) == 1 and re.fullmatch(r"(?:19|20)\d{2}", text):
+            start = _normalize_date_bound(text, is_end=False)
+            end = _normalize_date_bound(text, is_end=True)
+            if start and end:
+                return (start, end)
+    return None
+
+
+def extract_temporal_interval(payload: Any) -> Optional[Tuple[str, str]]:
+    """Extract normalized (YYYY-MM-DD, YYYY-MM-DD) temporal coverage from a dataset or card."""
+    if not isinstance(payload, dict):
+        return _parse_temporal_value(payload)
+    keys = (
+        "temporal_coverage",
+        "temporal_extent",
+        "time_range",
+        "temporal_range",
+        "date_range",
+        "period",
+    )
+    for container in _iter_dataset_containers(payload):
+        for key in keys:
+            if key in container:
+                parsed = _parse_temporal_value(container.get(key))
+                if parsed is not None:
+                    return parsed
+        if "start_date" in container or "end_date" in container:
+            parsed = _parse_temporal_value({
+                "start": container.get("start_date"),
+                "end": container.get("end_date"),
+            })
+            if parsed is not None:
+                return parsed
+    return None
+
+
+def intervals_overlap(
+    interval_a: Optional[Tuple[str, str]],
+    interval_b: Optional[Tuple[str, str]],
+) -> bool:
+    """Return False only when both intervals are known and strictly disjoint."""
+    if interval_a is None or interval_b is None:
+        return True
+    return interval_a[0] <= interval_b[1] and interval_b[0] <= interval_a[1]
+
+
+def is_static_physiographic_dataset(payload: Any) -> bool:
+    """Return whether a dataset represents static terrain/substrate/boundary structure."""
+    if not isinstance(payload, dict):
+        return False
+    for container in _iter_dataset_containers(payload):
+        if container.get("is_static") is True:
+            return True
+        modality = str(container.get("modality") or container.get("type") or "").lower()
+        if "timeseries" in modality or "time_series" in modality:
+            return False
+    text = _collect_text_fragments(payload, limit=16)
+    return bool(text and _STATIC_PHYSIOGRAPHIC_RE.search(text))
+
+
+def _parse_bbox_value(value: Any) -> Optional[Tuple[float, float, float, float]]:
+    if isinstance(value, dict):
+        if "coordinates" in value:
+            inner = _parse_bbox_value(value.get("coordinates"))
+            if inner is not None:
+                return inner
+        if "bbox" in value:
+            inner = _parse_bbox_value(value.get("bbox"))
+            if inner is not None:
+                return inner
+        key_sets = (
+            ("min_lon", "min_lat", "max_lon", "max_lat"),
+            ("west", "south", "east", "north"),
+            ("xmin", "ymin", "xmax", "ymax"),
+        )
+        for k_w, k_s, k_e, k_n in key_sets:
+            if all(k in value for k in (k_w, k_s, k_e, k_n)):
+                try:
+                    w, s, e, n = (
+                        float(value[k_w]),
+                        float(value[k_s]),
+                        float(value[k_e]),
+                        float(value[k_n]),
+                    )
+                    if -180.0 <= w <= e <= 180.0 and -90.0 <= s <= n <= 90.0:
+                        return (w, s, e, n)
+                except (TypeError, ValueError):
+                    pass
+        return None
+    if isinstance(value, (list, tuple)):
+        if len(value) == 1 and isinstance(value[0], (list, tuple)):
+            return _parse_bbox_value(value[0])
+        if len(value) == 4 and not any(isinstance(v, bool) for v in value):
+            try:
+                w, s, e, n = (float(value[0]), float(value[1]), float(value[2]), float(value[3]))
+                if -180.0 <= w <= e <= 180.0 and -90.0 <= s <= n <= 90.0:
+                    return (w, s, e, n)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def extract_spatial_bbox(payload: Any) -> Optional[Tuple[float, float, float, float]]:
+    """Extract geographic bounding box (west, south, east, north) in degrees when available."""
+    if not isinstance(payload, dict):
+        return _parse_bbox_value(payload)
+    keys = ("spatial_bbox", "bbox", "spatial_coverage", "spatial_extent", "bounds")
+    for container in _iter_dataset_containers(payload):
+        for key in keys:
+            if key in container:
+                parsed = _parse_bbox_value(container.get(key))
+                if parsed is not None:
+                    return parsed
+    return None
+
+
+def bboxes_overlap(
+    bbox_a: Optional[Tuple[float, float, float, float]],
+    bbox_b: Optional[Tuple[float, float, float, float]],
+) -> bool:
+    """Return False only when both geographic bounding boxes are known and disjoint."""
+    if bbox_a is None or bbox_b is None:
+        return True
+    return (
+        bbox_a[0] <= bbox_b[2]
+        and bbox_b[0] <= bbox_a[2]
+        and bbox_a[1] <= bbox_b[3]
+        and bbox_b[1] <= bbox_a[3]
+    )
+
+
+def extract_dataset_cadence_days(payload: Any) -> Optional[float]:
+    """Extract temporal cadence in days from temporal_resolution or detail.cadence."""
+    if not isinstance(payload, dict):
+        return None
+    for container in _iter_dataset_containers(payload):
+        for key in ("temporal_resolution", "cadence", "temporal_unit"):
+            raw = container.get(key)
+            if isinstance(raw, dict):
+                unit = str(raw.get("unit") or "").strip().lower()
+                interval = raw.get("interval", 1)
+                if unit in _CADENCE_UNIT_DAYS and isinstance(interval, (int, float)) and not isinstance(interval, bool) and interval > 0:
+                    return float(interval) * _CADENCE_UNIT_DAYS[unit]
+            elif isinstance(raw, str) and raw.strip():
+                text = raw.strip().lower()
+                if text in _CADENCE_UNIT_DAYS:
+                    return _CADENCE_UNIT_DAYS[text]
+                m = re.match(r"^([\d.]+)\s*[-\s]?(hour|hours|day|days|month|months|year|years)\b", text)
+                if m:
+                    return float(m.group(1)) * _CADENCE_UNIT_DAYS[m.group(2)]
+    return None
+
+
+def _normalize_asset_identifier(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    text = re.sub(r"^(?:GEE|LOCAL|NASA_CMR|STAC|API|PLANETARY_COMPUTER|EARTH_SEARCH):", "", text, flags=re.IGNORECASE)
+    return text.strip().casefold()
+
+
+def extract_base_asset_identifiers(dataset_info: Any) -> set[str]:
+    """Collect normalized asset IDs and data paths belonging to the task's base dataset."""
+    if not isinstance(dataset_info, dict):
+        return set()
+    # Exclude required_datasets / resolved_datasets so we only inspect the base asset.
+    base_only = {
+        k: v for k, v in dataset_info.items()
+        if k not in {"required_datasets", "resolved_datasets", "retrieved_datasets"}
+    }
+    ids: set[str] = set()
+    for container in _iter_dataset_containers(base_only):
+        for key in ("gee_asset_id", "anchor_asset_id", "dataset_id", "data_path", "source", "ee_id", "id"):
+            val = container.get(key)
+            if isinstance(val, str):
+                norm = _normalize_asset_identifier(val)
+                if norm and norm not in {"base_dataset", "primary_dataset"}:
+                    ids.add(norm)
+        raster_content = container.get("raster_content")
+        if isinstance(raster_content, dict):
+            norm = _normalize_asset_identifier(raster_content.get("gee_asset_id"))
+            if norm:
+                ids.add(norm)
+    return ids
+
+
+def base_band_unit_evidence(dataset_info: Any) -> str:
+    """Supplement missing STAC units only for exact catalog product and native band matches."""
+    from ..tools.dataset_detail_enricher import DatasetDetailEnricher, DEFAULT_OFFICIAL_DIR
+
+    ids = extract_base_asset_identifiers(dataset_info)
+    evidence = {}
+    units_file = Path(__file__).resolve().parents[1] / "data" / "verified_band_units.json"
+    for asset, entry in json.loads(units_file.read_text(encoding="utf-8")).items():
+        if asset.casefold() not in ids:
+            continue
+        path = DEFAULT_OFFICIAL_DIR / DatasetDetailEnricher.official_filename(asset)
+        if not path.is_file():
+            continue
+        catalog = json.loads(path.read_text(encoding="utf-8"))
+        if catalog.get("id") != asset:
+            continue
+        summaries = catalog.get("summaries") or {}
+        native = {key for key, value in summaries.items() if isinstance(value, dict)
+                  and ("minimum" in value or "maximum" in value)}
+        native.update(band.get("name") for band in summaries.get("eo:bands", []) if isinstance(band, dict))
+        fields = {name: unit for unit, names in entry["units"].items() for name in names if name in native}
+        if fields:
+            evidence[asset] = {"source": entry["source"], "units": fields}
+    if not evidence:
+        return ""
+    return ("\nVerified base band units (partial). Check suggested replacements against these "
+            "units. Equal units alone do not imply the same physical quantity.\n"
+            + json.dumps(evidence, separators=(",", ":")) + "\n")
+
+
+def infer_canonical_observables(text: Any) -> set[str]:
+    """Infer canonical observable categories mentioned affirmatively in text."""
+    raw = str(text or "").strip()
+    if not raw:
+        return set()
+    matched: set[str] = set()
+    for pattern, canonical in _CANONICAL_CAPABILITY_OBSERVABLES:
+        if _has_affirmative_match(pattern, raw):
+            matched.add(canonical)
+    return matched
+
+
+def evaluate_bound_dataset_fit(
+    *,
+    requirement: Dict[str, Any],
+    resolved_dataset: Optional[Dict[str, Any]],
+    dataset_info: Optional[Dict[str, Any]] = None,
+    manifest_entry: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Independently check whether an actual bound dataset fits role, spatiotemporal overlap, and resolution."""
+    if not isinstance(requirement, dict):
+        return []
+    req_id = str(requirement.get("id") or "unknown").strip()
+    role = str(requirement.get("scientific_role") or "").strip()
+    bound: Dict[str, Any] = {}
+    if isinstance(resolved_dataset, dict) and resolved_dataset:
+        bound = resolved_dataset
+    elif isinstance(requirement.get("resolved_dataset"), dict) and requirement.get("resolved_dataset"):
+        bound = requirement["resolved_dataset"]
+    elif isinstance((requirement.get("dataset_binding_proof") or {}).get("resolved_dataset"), dict):
+        bound = requirement["dataset_binding_proof"]["resolved_dataset"]
+    elif isinstance(manifest_entry, dict) and manifest_entry:
+        bound = manifest_entry
+
+    if not bound:
+        return []
+
+    bound_id = str(bound.get("id") or bound.get("ee_id") or bound.get("source") or "").strip()
+    norm_bound_id = _normalize_asset_identifier(bound_id)
+    issues: List[Dict[str, Any]] = []
+
+    # 1. Circular base-dataset duplication for independent observation / calibration reference
+    # Allow legitimate multi-band / multi-channel orthogonal observations or independent held-out sample/period splits.
+    base_ids = extract_base_asset_identifiers(dataset_info)
+    if (
+        norm_bound_id
+        and norm_bound_id in base_ids
+        and role in {"independent_observation", "calibration_reference"}
+    ):
+        req_context_text = " ".join(
+            str(requirement.get(k) or "")
+            for k in ("name", "research_justification", "binding_notes")
+        )
+        has_independent_split_or_channel = bool(
+            _OUT_OF_SAMPLE_SPLIT_RE.search(req_context_text)
+            or _INDEPENDENT_CHANNEL_RE.search(req_context_text)
+        )
+        if not has_independent_split_or_channel and isinstance(dataset_info, dict):
+            base_primary_var = str(
+                (dataset_info.get("base_dataset") or {}).get("primary_variable")
+                or (dataset_info.get("base_dataset") or {}).get("target_variable")
+                or dataset_info.get("primary_variable")
+                or ""
+            ).strip()
+            req_frozen_obs = (requirement.get("frozen_constraints") or {}).get("observable")
+            if base_primary_var and req_frozen_obs:
+                base_var_tokens = extract_content_tokens(base_primary_var, min_len=3)
+                req_obs_tokens = extract_content_tokens(req_frozen_obs, min_len=3)
+                if base_var_tokens and req_obs_tokens and base_var_tokens.isdisjoint(req_obs_tokens):
+                    has_independent_split_or_channel = True
+        if not has_independent_split_or_channel:
+            issues.append({
+                "code": "circular_duplicate_base_dataset",
+                "requirement_id": req_id,
+                "rejected_dataset_id": bound_id,
+                "scientific_role": role,
+                "message": (
+                    f"Requirement {req_id} ({role}) is bound to {bound_id}, which duplicates "
+                    "the base dataset without an orthogonal observation channel or independent held-out split."
+                ),
+            })
+
+    # 2. Observable / physical-quantity closure against actual bound metadata
+    req_claim_text = str(requirement.get("name") or "")
+    req_notes_text = str(requirement.get("binding_notes") or "")
+    req_frozen_obs = (requirement.get("frozen_constraints") or {}).get("observable")
+    bound_obs_text = _candidate_physical_quantity_text(bound, [])
+    if bound_obs_text:
+        unclosed = check_physical_quantity_closure(
+            req_claim_text,
+            bound_obs_text,
+            binding_notes=req_notes_text,
+        )
+        if unclosed:
+            issues.append({
+                "code": "observable_role_mismatch",
+                "requirement_id": req_id,
+                "rejected_dataset_id": bound_id,
+                "scientific_role": role,
+                "message": (
+                    f"Bound dataset {bound_id} for {req_id} ({role}) does not close claimed "
+                    f"physical quantity {unclosed} in actual product metadata."
+                ),
+            })
+        else:
+            req_canon = infer_canonical_observables(
+                f"{req_claim_text} {json.dumps(req_frozen_obs, ensure_ascii=False) if req_frozen_obs else ''}"
+            )
+            bound_canon = infer_canonical_observables(bound_obs_text)
+            if req_canon and bound_canon and req_canon.isdisjoint(bound_canon):
+                issues.append({
+                    "code": "observable_role_mismatch",
+                    "requirement_id": req_id,
+                    "rejected_dataset_id": bound_id,
+                    "scientific_role": role,
+                    "message": (
+                        f"Bound dataset {bound_id} measures {sorted(bound_canon)}, which mismatches "
+                        f"required observable {sorted(req_canon)} for {req_id} ({role})."
+                    ),
+                })
+
+    # 3. Temporal overlap check (skip static terrain/substrate when temporal_requirement_level=not_required)
+    base_only = (
+        {k: v for k, v in dataset_info.items() if k not in {"required_datasets", "resolved_datasets"}}
+        if isinstance(dataset_info, dict)
+        else {}
+    )
+    base_interval = extract_temporal_interval(base_only)
+    req_interval = _parse_temporal_value(requirement.get("temporal_coverage"))
+    target_interval = req_interval or base_interval
+    # A contemporaneous independent observation must also intersect the
+    # study period. A historical baseline or held-out split need not.
+    if (role == "independent_observation" and base_interval and req_interval
+            and not intervals_overlap(req_interval, base_interval)
+            and not _OUT_OF_SAMPLE_SPLIT_RE.search(f"{req_claim_text} {req_notes_text}")):
+        target_interval = base_interval
+    bound_interval = extract_temporal_interval(bound) or _parse_temporal_value(
+        (bound.get("constraint_report") or {}).get("catalog_window")
+    )
+    temporal_level = str(requirement.get("temporal_requirement_level") or "").strip()
+    is_static = is_static_physiographic_dataset(bound) and temporal_level == "not_required"
+    if target_interval and bound_interval and not is_static and not intervals_overlap(target_interval, bound_interval):
+        issues.append({
+            "code": "temporal_no_overlap",
+            "requirement_id": req_id,
+            "rejected_dataset_id": bound_id,
+            "scientific_role": role,
+            "required_temporal_overlap": f"{target_interval[0]}..{target_interval[1]}",
+            "message": (
+                f"Bound dataset {bound_id} for {req_id} covers {bound_interval[0]}..{bound_interval[1]}, "
+                f"which does not overlap required analysis period {target_interval[0]}..{target_interval[1]}."
+            ),
+        })
+
+    # 4. Spatial bbox / region / physical-domain fit
+    base_bbox = extract_spatial_bbox(base_only)
+    bound_bbox = extract_spatial_bbox(bound)
+    if base_bbox and bound_bbox and not bboxes_overlap(base_bbox, bound_bbox):
+        issues.append({
+            "code": "spatial_no_overlap",
+            "requirement_id": req_id,
+            "rejected_dataset_id": bound_id,
+            "scientific_role": role,
+            "required_spatial_overlap": json.dumps(list(base_bbox)),
+            "message": (
+                f"Bound dataset {bound_id} spatial extent {list(bound_bbox)} is disjoint "
+                f"from study spatial extent {list(base_bbox)}."
+            ),
+        })
+    constraint_report = (
+        bound.get("constraint_report")
+        or (manifest_entry or {}).get("constraint_report")
+        or {}
+    )
+    if isinstance(constraint_report, dict) and str(constraint_report.get("region_match") or "").lower() == "conflict":
+        issues.append({
+            "code": "spatial_region_conflict",
+            "requirement_id": req_id,
+            "rejected_dataset_id": bound_id,
+            "scientific_role": role,
+            "message": f"Bound dataset {bound_id} has a geographic region conflict with {req_id}.",
+        })
+
+    if role != "bridge_table" and base_only:
+        _, rejected = filter_candidate_datasets([bound], base_only)
+        if rejected:
+            for reason in rejected[0].get("reasons", []):
+                if reason.startswith("physical_domain_mismatch:"):
+                    issues.append({
+                        "code": "physical_domain_mismatch",
+                        "requirement_id": req_id,
+                        "rejected_dataset_id": bound_id,
+                        "scientific_role": role,
+                        "message": f"Bound dataset {bound_id} fails physical domain check ({reason}).",
+                    })
+
+    # A candidate/base ratio is a search heuristic, not an analysis grid.
+    # Only compare the bound product against the observation's own scale.
+    # Temporal cadence compatibility
+    req_cadence = extract_dataset_cadence_days(requirement)
+    bound_cadence = extract_dataset_cadence_days(bound)
+    if (
+        temporal_level == "coverage_and_resolution"
+        and req_cadence is not None
+        and bound_cadence is not None
+        and bound_cadence > req_cadence * 1.5
+    ):
+        issues.append({
+            "code": "temporal_resolution_mismatch",
+            "requirement_id": req_id,
+            "rejected_dataset_id": bound_id,
+            "scientific_role": role,
+            "message": (
+                f"Bound dataset {bound_id} temporal cadence (~{bound_cadence:g}d) is coarser "
+                f"than required cadence (~{req_cadence:g}d)."
+            ),
+        })
+
+    return issues
+
+
+def collect_rejected_dataset_identifiers(
+    plan_refinement_feedback: Optional[Dict[str, Any]],
+    previous_required_datasets: Optional[List[Dict[str, Any]]] = None,
+) -> set[str]:
+    """Collect normalized product/asset identifiers rejected by Refinement dataset_actions."""
+    if not isinstance(plan_refinement_feedback, dict):
+        return set()
+    actions = plan_refinement_feedback.get("dataset_actions") or []
+    if not isinstance(actions, list) or not actions:
+        return set()
+
+    rejected: set[str] = set()
+    targeted_req_ids: set[str] = set()
+    replace_re = re.compile(
+        r"^\s*(?:please\s+)?(?:remove|drop|delete|replace|swap|substitute|change|modify|update|revise|reselect)(?![a-z0-9])",
+        re.IGNORECASE,
+    )
+    for action in actions:
+        if not isinstance(action, dict):
+            continue
+        for key in ("rejected_dataset_id", "rejected_id"):
+            norm = _normalize_asset_identifier(action.get(key))
+            if norm:
+                rejected.add(norm)
+        for key in ("requirement_id", "dataset_id", "id"):
+            val = str(action.get(key) or "").strip().casefold()
+            if val:
+                targeted_req_ids.add(val)
+        intent = str(action.get("action") or "")
+        match = replace_re.search(intent)
+        if match:
+            target_span = re.split(
+                r"\s+(?:with|using|to|by|instead of|for\s+a)\s+",
+                intent[match.end():],
+                maxsplit=1,
+                flags=re.IGNORECASE,
+            )[0]
+            for prev in previous_required_datasets or []:
+                if not isinstance(prev, dict):
+                    continue
+                prev_id = str(prev.get("id") or "").strip()
+                resolved = prev.get("resolved_dataset") or (prev.get("dataset_binding_proof") or {}).get("resolved_dataset") or {}
+                res_id = str(resolved.get("id") or resolved.get("ee_id") or "").strip()
+                for token in (prev_id, res_id, str(prev.get("name") or "").strip()):
+                    if token and re.search(rf"(?<![\w/]){re.escape(token)}(?![\w/])", target_span, re.IGNORECASE):
+                        if prev_id:
+                            targeted_req_ids.add(prev_id.casefold())
+                        if res_id:
+                            rejected.add(_normalize_asset_identifier(res_id))
+
+    for prev in previous_required_datasets or []:
+        if not isinstance(prev, dict):
+            continue
+        prev_id = str(prev.get("id") or "").strip().casefold()
+        if prev_id and prev_id in targeted_req_ids:
+            resolved = prev.get("resolved_dataset") or (prev.get("dataset_binding_proof") or {}).get("resolved_dataset") or {}
+            if isinstance(resolved, dict):
+                norm = _normalize_asset_identifier(resolved.get("id") or resolved.get("ee_id"))
+                if norm:
+                    rejected.add(norm)
+    return rejected
+
+
+def filter_reselection_candidates(
+    candidates: Any,
+    dataset_info: Optional[Dict[str, Any]] = None,
+    *,
+    plan_refinement_feedback: Optional[Dict[str, Any]] = None,
+    previous_required_datasets: Optional[List[Dict[str, Any]]] = None,
+    preserve_order: bool = False,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Filter and rank candidate datasets by rejected IDs, role/observable, spatiotemporal overlap, and resolution."""
+    kept, rejected = filter_candidate_datasets(candidates, dataset_info)
+    if not kept:
+        return [], rejected
+
+    rejected_ids = collect_rejected_dataset_identifiers(
+        plan_refinement_feedback,
+        previous_required_datasets,
+    )
+    base_only = (
+        {k: v for k, v in dataset_info.items() if k not in {"required_datasets", "resolved_datasets"}}
+        if isinstance(dataset_info, dict)
+        else {}
+    )
+    base_interval = extract_temporal_interval(base_only)
+    base_bbox = extract_spatial_bbox(base_only)
+
+    actions = (
+        (plan_refinement_feedback or {}).get("dataset_actions") or []
+        if isinstance(plan_refinement_feedback, dict)
+        else []
+    )
+    action_intervals = [
+        parsed
+        for item in actions
+        if isinstance(item, dict)
+        and (parsed := _parse_temporal_value(item.get("required_temporal_overlap"))) is not None
+    ]
+    action_max_res_list = [
+        res
+        for item in actions
+        if isinstance(item, dict)
+        and (res := _parse_any_resolution_meters(item.get("required_spatial_resolution"))) is not None
+    ]
+    max_requested_res_m = min(action_max_res_list) if action_max_res_list else None
+    action_tokens = extract_content_tokens([
+        (
+            item.get("action"),
+            item.get("reason"),
+            item.get("scientific_role"),
+            item.get("search_queries"),
+        )
+        for item in actions
+        if isinstance(item, dict)
+    ])
+
+    final_kept: List[Tuple[Tuple[int, int, int], int, Dict[str, Any]]] = []
+    for idx, cand in enumerate(kept):
+        cand_id = str(cand.get("id") or cand.get("ee_id") or "").strip()
+        norm_id = _normalize_asset_identifier(cand_id)
+        reasons: List[str] = []
+        if norm_id and norm_id in rejected_ids:
+            reasons.append("rejected_by_refinement_feedback")
+
+        cand_interval = extract_temporal_interval(cand)
+        is_static = is_static_physiographic_dataset(cand)
+        required_intervals = action_intervals or ([base_interval] if base_interval else [])
+        if cand_interval and required_intervals and not is_static:
+            if not any(intervals_overlap(req_iv, cand_interval) for req_iv in required_intervals):
+                reasons.append(f"temporal_no_overlap:{cand_interval[0]}..{cand_interval[1]}")
+
+        cand_bbox = extract_spatial_bbox(cand)
+        if base_bbox and cand_bbox and not bboxes_overlap(base_bbox, cand_bbox):
+            reasons.append("spatial_bbox_no_overlap")
+
+        cand_res_m = extract_dataset_resolution_meters(cand)
+        if (
+            max_requested_res_m is not None
+            and cand_res_m is not None
+            and cand_res_m > max(max_requested_res_m * 2.0, max_requested_res_m + 100.0)
+        ):
+            reasons.append(
+                f"spatial_resolution_exceeds_requested:{cand_res_m:g}m>{max_requested_res_m:g}m"
+            )
+
+        if reasons:
+            rejected.append({
+                "id": cand_id,
+                "title": str(cand.get("title") or ""),
+                "reasons": reasons,
+            })
+            continue
+
+        cand_tokens = extract_content_tokens(_collect_text_fragments(cand, limit=16))
+        token_score = len(cand_tokens & action_tokens) if action_tokens else 0
+        temporal_verified = 1 if (cand_interval and required_intervals and any(intervals_overlap(r, cand_interval) for r in required_intervals)) else 0
+        res_verified = 1 if cand_res_m is not None else 0
+        final_kept.append(((1 if token_score > 0 else 0, temporal_verified + res_verified, token_score), -idx, cand))
+
+    if actions and not preserve_order:
+        final_kept.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    return [row[2] for row in final_kept], rejected
+
+
+def _detect_circular_proxy_lineage_issues(
+    steps: List[Dict[str, Any]],
+    scientific_test_design: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Trace actual step_output DAG lineage for circular proxy calibration or validation."""
+    issues: List[Dict[str, Any]] = []
+    ancestors = compute_dag_ancestors(steps)
+    step_by_id: Dict[int, Dict[str, Any]] = {}
+    hypothesis_test_ids: set[int] = set()
+    split_step_ids: set[int] = set()
+    outcome_only_step_ids: set[int] = set()
+    proxy_build_step_ids: set[int] = set()
+
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        sid = step.get("id")
+        if not isinstance(sid, int) or isinstance(sid, bool):
+            continue
+        step_by_id[sid] = step
+        outputs = step.get("outputs") or []
+        out_role = outputs[0].get("role") if outputs and isinstance(outputs[0], dict) else ""
+        out_id = str(outputs[0].get("id") or "").lower() if outputs and isinstance(outputs[0], dict) else ""
+        text = f"{step.get('step_name') or ''} {step.get('description') or ''}"
+        if out_role == "hypothesis_test":
+            hypothesis_test_ids.add(sid)
+        if _OUT_OF_SAMPLE_SPLIT_RE.search(text):
+            split_step_ids.add(sid)
+        if (
+            re.search(r"(?:^|_)(?:target_outcome|dependent_variable|outcome_series|response_target)(?:_|$)", out_id)
+            and not re.search(r"(?:^|_)(?:train|calib\w*|split|fold)(?:_|$)", out_id)
+        ):
+            outcome_only_step_ids.add(sid)
+        if (
+            re.search(r"(?:^|_)(?:proxy|surrogate_index)(?:_|$)", out_id)
+            or re.search(r"\b(?:construct|calibrate|fit|compute|derive)\s+(?:the\s+)?proxy\b", text, re.IGNORECASE)
+        ):
+            proxy_build_step_ids.add(sid)
+
+    design_m_ids: set[int] = set()
+    design_t_ids: set[int] = set()
+    if isinstance(scientific_test_design, dict):
+        m_design = scientific_test_design.get("measurement_design") or {}
+        h_test = scientific_test_design.get("hypothesis_test") or {}
+        design_m_ids = {s for s in (m_design.get("measurement_step_ids") or []) if isinstance(s, int) and not isinstance(s, bool)}
+        design_t_ids = {s for s in (h_test.get("test_step_ids") or []) if isinstance(s, int) and not isinstance(s, bool)}
+
+    all_test_ids = hypothesis_test_ids | (design_t_ids & set(step_by_id))
+
+    # Lineage cycle 1: a proxy validation / measurement step consumes the hypothesis_test output artifact
+    for sid, step in step_by_id.items():
+        if sid in hypothesis_test_ids:
+            continue
+        ups = ancestors.get(sid, set()) - {sid}
+        consumed_tests = sorted(ups & hypothesis_test_ids)
+        if not consumed_tests:
+            continue
+        outputs = step.get("outputs") or []
+        out_role = outputs[0].get("role") if outputs and isinstance(outputs[0], dict) else ""
+        text = f"{step.get('step_name') or ''} {step.get('description') or ''}"
+        claims_proxy_validation = (
+            sid in design_m_ids
+            or (
+                out_role == "validation"
+                and re.search(r"\b(?:validat\w*|verif\w*|calibrat\w*|confirm\w*)\s+(?:the\s+)?proxy\b", text, re.IGNORECASE)
+                and not _CLAUSE_NEGATION_RE.search(text)
+            )
+        )
+        if claims_proxy_validation:
+            issues.append({
+                "code": "circular_proxy_self_validation",
+                "step_id": sid,
+                "source_step_id": consumed_tests[0],
+                "message": (
+                    f"step {sid} claims to validate/calibrate the proxy while consuming "
+                    f"hypothesis_test output from step {consumed_tests[0]} in its input lineage. Move proxy verification upstream using independent observations or a held-out split. Feed the verified measurement into the test, not the reverse."
+                ),
+            })
+
+    # Lineage cycle 2: unsplit target-outcome artifact feeds proxy construction, and both feed the same hypothesis test
+    for p_sid in sorted(proxy_build_step_ids):
+        p_anc = ancestors.get(p_sid, set())
+        if p_anc & split_step_ids:
+            continue
+        leaked_outcomes = sorted((p_anc - {p_sid}) & outcome_only_step_ids)
+        if not leaked_outcomes:
+            continue
+        for t_sid in sorted(all_test_ids):
+            t_anc = ancestors.get(t_sid, set())
+            if p_sid in t_anc and leaked_outcomes[0] in t_anc and not (t_anc & split_step_ids):
+                issues.append({
+                    "code": "circular_proxy_definition",
+                    "step_id": p_sid,
+                    "source_step_id": leaked_outcomes[0],
+                    "message": (
+                        f"step {p_sid} constructs/calibrates a proxy from target outcome step "
+                        f"{leaked_outcomes[0]} without a held-out split, and both feed test step {t_sid}."
+                    ),
+                })
+                break
+
+    return issues
+
+
+def detect_circular_proxy_and_grouping_issues(
+    steps: Any,
+    *,
+    scientific_test_design: Optional[Dict[str, Any]] = None,
+    required_datasets: Optional[List[Dict[str, Any]]] = None,
+    dataset_info: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Detect circular outcome-quantile grouping, outcome-derived/same-sample-calibrated proxies, and self-referential proxy validation."""
+    issues: List[Dict[str, Any]] = []
+
+    # 1. Check structured scientific_test_design measurement_design (negation-safe)
+    if isinstance(scientific_test_design, dict):
+        m_design = scientific_test_design.get("measurement_design")
+        if isinstance(m_design, dict):
+            m_steps = [s for s in (m_design.get("measurement_step_ids") or []) if isinstance(s, int) and not isinstance(s, bool)]
+            m_sid = m_steps[0] if m_steps else None
+            ind_ver = str(m_design.get("independent_verification") or "")
+            decisive_obs = str(m_design.get("decisive_observable") or "")
+            risk_text = str(m_design.get("error_and_circularity_risk") or "")
+            design_combined = ". ".join(part for part in (decisive_obs, ind_ver, risk_text) if part)
+
+            if _has_affirmative_match(_SELF_REFERENTIAL_PROXY_VALIDATION_RE, design_combined):
+                issues.append({
+                    "code": "circular_proxy_self_validation",
+                    "step_id": m_sid,
+                    "message": (
+                        "measurement_design validates the proxy using the main hypothesis test "
+                        "outcome itself; specify an independent reference, calibration split, "
+                        "orthogonal channel, or QA/error sensitivity check."
+                    ),
+                })
+            if _has_affirmative_match(_DERIVED_FROM_TARGET_PROXY_RE, design_combined) and not _OUT_OF_SAMPLE_SPLIT_RE.search(design_combined):
+                issues.append({
+                    "code": "circular_proxy_definition",
+                    "step_id": m_sid,
+                    "message": (
+                        "measurement_design defines or constructs the proxy directly from the "
+                        "target outcome variable on the evaluated sample."
+                    ),
+                })
+            elif _has_affirmative_match(_SAME_SAMPLE_PROXY_LEAKAGE_RE, design_combined) and not _OUT_OF_SAMPLE_SPLIT_RE.search(design_combined):
+                issues.append({
+                    "code": "circular_proxy_calibration_leakage",
+                    "step_id": m_sid,
+                    "message": (
+                        "measurement_design calibrates/fits the proxy against the target outcome "
+                        "on the full unsplit evaluation sample without a held-out split."
+                    ),
+                })
+
+    # 2. Check required_datasets independent_observation / calibration_reference duplicating base_dataset
+    for req in required_datasets or []:
+        if not isinstance(req, dict):
+            continue
+        for fit_issue in evaluate_bound_dataset_fit(
+            requirement=req,
+            resolved_dataset=None,
+            dataset_info=dataset_info,
+        ):
+            if fit_issue["code"] == "circular_duplicate_base_dataset":
+                issues.append(fit_issue)
+
+    if not isinstance(steps, list):
+        return issues
+
+    # # 3. Actual step descriptions & DAG input lineage checks
+    # issues.extend(_detect_circular_proxy_lineage_issues(steps, scientific_test_design))
+
+    quantile_vars_by_step: List[Tuple[Any, set[str]]] = []
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        sid = step.get("id")
+        desc = str(step.get("description") or "")
+        if not desc:
+            continue
+        if _has_affirmative_match(_SELF_REFERENTIAL_PROXY_VALIDATION_RE, desc):
+            issues.append({
+                "code": "circular_proxy_self_validation",
+                "step_id": sid,
+                "message": (
+                    f"step {sid} validates a proxy using the main hypothesis test result itself; "
+                    "keep proxy calibration/validation independent of hypothesis acceptance."
+                ),
+            })
+        if (
+            (_has_affirmative_match(_SAME_SAMPLE_PROXY_LEAKAGE_RE, desc) or _has_affirmative_match(_DERIVED_FROM_TARGET_PROXY_RE, desc))
+            and not _OUT_OF_SAMPLE_SPLIT_RE.search(desc)
+        ):
+            issues.append({
+                "code": "circular_proxy_definition",
+                "step_id": sid,
+                "message": (
+                    f"step {sid} defines or calibrates a proxy directly from the target outcome "
+                    "on the unsplit evaluation sample; use an independent predictor, held-out "
+                    "calibration split, orthogonal channel, or external reference."
+                ),
+            })
+
+        vars_found: set[str] = set()
+        for match in _QUANTILE_STRATIFY_RE.finditer(desc):
+            prefix = desc[max(0, match.start() - 60) : match.start()]
+            if _CLAUSE_NEGATION_RE.search(prefix):
+                continue
+            phrase = match.group(1).strip().lower()
+            tokens = [t for t in re.findall(r"[a-z0-9_]+", phrase) if len(t) >= 3]
+            if tokens:
+                vars_found.add(tokens[-1].rstrip("s"))
+        if vars_found:
+            quantile_vars_by_step.append((sid, vars_found))
+
+    if quantile_vars_by_step:
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            outputs = step.get("outputs") or []
+            is_test_step = any(
+                isinstance(out, dict) and out.get("role") in {"hypothesis_test", "validation"}
+                for out in outputs
+            )
+            if not is_test_step:
+                continue
+            desc = str(step.get("description") or "")
+            if not desc:
+                continue
+            compared_spans = [m.group(1) for m in _OUTCOME_COMPARE_RE.finditer(desc)]
+            if not compared_spans:
+                continue
+            compared_tokens = {
+                t.rstrip("s")
+                for span in compared_spans
+                for t in re.findall(r"[a-z0-9_]+", span.lower())
+                if len(t) >= 3
+            }
+            for src_id, vars_found in quantile_vars_by_step:
+                overlap = sorted(vars_found & compared_tokens)
+                if overlap:
+                    issues.append({
+                        "code": "circular_outcome_quantile_grouping",
+                        "step_id": step.get("id"),
+                        "source_step_id": src_id,
+                        "message": (
+                            f"step {step.get('id')} compares outcome term(s) {overlap} across groups "
+                            f"defined by quantiles of the same variable (from step {src_id}); "
+                            "group by independent predictors or pre-existing conditions instead"
+                        ),
+                    })
+                    break
+    return issues
+
+
+def is_mechanistic_or_causal_idea(idea: Any) -> bool:
+    """Return whether the accepted idea asserts a mechanism/directional effect rather than pure description."""
+    if not isinstance(idea, dict) or not idea:
+        return False
+    idea_type = str(idea.get("idea_type") or "").strip().lower()
+    if any(tok in idea_type for tok in ("descriptive", "characterization", "inventory")):
+        return False
+    mech = idea.get("theoretical_mechanism")
+    hyp = idea.get("core_hypothesis")
+    mech_chain = ""
+    if isinstance(mech, dict):
+        mech_chain = str(mech.get("mechanism_chain") or "").strip()
+    elif isinstance(mech, str):
+        mech_chain = mech.strip()
+    competing = ""
+    if isinstance(hyp, dict):
+        competing = str(hyp.get("competing_prediction") or "").strip()
+    if any(tok in idea_type for tok in ("mechanism", "causal", "process", "cross_domain")):
+        return bool(mech_chain or competing)
+    return bool(mech_chain and ("->" in mech_chain or "→" in mech_chain or competing))
+
+
+def detect_claim_downgrade_issues(
+    idea: Any,
+    *,
+    scientific_test_design: Optional[Dict[str, Any]] = None,
+    steps: Any = None,
+) -> List[Dict[str, Any]]:
+    """Reject plans or designs that downgrade the accepted claim/scale to pretend a gap is solved."""
+    issues: List[Dict[str, Any]] = []
+    if isinstance(scientific_test_design, dict):
+        anchor = scientific_test_design.get("claim_anchor")
+        if isinstance(anchor, dict):
+            claim_stmt = str(anchor.get("claim_statement") or "")
+            target_scale = str(anchor.get("target_scale") or "")
+            claim_type = str(anchor.get("claim_type") or "").strip().lower()
+            if _has_affirmative_match(_EXPLICIT_CLAIM_DOWNGRADE_RE, f"{claim_stmt} {target_scale}"):
+                issues.append({
+                    "code": "scientific_design_claim_downgrade",
+                    "message": (
+                        "scientific_test_design.claim_anchor downgrades the accepted hypothesis or "
+                        "coarsens its target scale instead of testing the anchored claim."
+                    ),
+                })
+            elif claim_type == "descriptive" and is_mechanistic_or_causal_idea(idea):
+                issues.append({
+                    "code": "scientific_design_claim_type_downgrade",
+                    "message": (
+                        "scientific_test_design.claim_anchor downgrades a mechanistic/directional "
+                        "accepted idea to claim_type='descriptive'; preserve the accepted claim "
+                        "strength or fail explicitly if required observations are unavailable."
+                    ),
+                })
+
+    if isinstance(steps, list):
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            text = f"{step.get('step_name') or ''} {step.get('description') or ''}"
+            if _has_affirmative_match(_EXPLICIT_CLAIM_DOWNGRADE_RE, text):
+                issues.append({
+                    "code": "step_claim_downgrade",
+                    "step_id": step.get("id"),
+                    "message": (
+                        f"step {step.get('id')} attempts to downgrade or replace the accepted "
+                        "scientific claim/scale with a weaker descriptive surrogate."
+                    ),
+                })
+    return issues
+
+
+_STEP_PROXY_CHECK_OPERATION_RE = re.compile(
+    r"\b(?:calibrat\w*|sensitiv\w*|perturbat\w*|placebo|uncertaint\w*|error[\s_-]+propagat\w*|"
+    r"qa[\s_-]*(?:mask\w*|filter\w*|flag\w*|bit\w*|check\w*)|quality[\s_-]+(?:control|mask\w*|filter\w*|flag\w*)|"
+    r"cloud[\s_-]+mask\w*|radiometric|residual[\s_-]+diagnostic\w*|robustness|null[\s_-]+(?:model|baseline)|"
+    r"referenc[\s_-]+(?:check|compar\w*|validat\w*))\b",
+    re.IGNORECASE,
+)
+
+
+def audit_proxy_verification_from_step_lineage(
+    steps: Any,
+    *,
+    is_proxy: bool,
+    required_datasets: Optional[List[Dict[str, Any]]] = None,
+    dataset_info: Optional[Dict[str, Any]] = None,
+    target_step_ids: Optional[List[int]] = None,
+) -> List[Dict[str, Any]]:
+    """Verify proxy checking from actual DAG inputs and step operations rather than self-reported prose."""
+    if not is_proxy or not isinstance(steps, list) or not steps:
+        return []
+    # Only enforce on structured DAG plans with inputs/outputs
+    if not any(isinstance(s, dict) and isinstance(s.get("inputs"), list) and isinstance(s.get("outputs"), list) for s in steps):
+        return []
+
+    # A control can discriminate mechanisms without measuring the proxy target.
+    # A reused source needs an actual split or distinct channel in the steps.
+    base_ids = extract_base_asset_identifiers(dataset_info)
+    external_refs = set()
+    for req in required_datasets or []:
+        if not isinstance(req, dict) or req.get("scientific_role") not in {
+            "independent_observation", "calibration_reference"
+        }:
+            continue
+        bound = req.get("resolved_dataset") or (req.get("dataset_binding_proof") or {}).get("resolved_dataset") or {}
+        asset = _normalize_asset_identifier(bound.get("id") or bound.get("ee_id") or bound.get("source"))
+        if asset and asset not in base_ids and bound.get("resolution_source") != "primary_dataset":
+            external_refs.add(req.get("id"))
+
+    if target_step_ids:
+        ancestors = compute_dag_ancestors(steps)
+        relevant = set().union(*(ancestors.get(sid, set()) for sid in target_step_ids))
+        steps = [step for step in steps if isinstance(step, dict) and step.get("id") in relevant]
+
+    has_external_reference_lineage = False
+    base_roles_seen: set[str] = set()
+    has_split_in_steps = False
+    has_orthogonal_channel_in_steps = False
+    has_error_or_sensitivity_step = False
+
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        for inp in step.get("inputs") or []:
+            if not isinstance(inp, dict):
+                continue
+            sk = str(inp.get("source_kind") or "").strip()
+            sid = str(inp.get("source_id") or "").strip()
+            irole = str(inp.get("role") or "").strip().lower()
+            if sk == "required_dataset" and sid in external_refs:
+                has_external_reference_lineage = True
+            elif sk == "base_dataset" and irole:
+                base_roles_seen.add(irole)
+
+        text = f"{step.get('step_name') or ''} {step.get('description') or ''}"
+        if _OUT_OF_SAMPLE_SPLIT_RE.search(text):
+            has_split_in_steps = True
+        if _INDEPENDENT_CHANNEL_RE.search(text):
+            has_orthogonal_channel_in_steps = True
+        if _STEP_PROXY_CHECK_OPERATION_RE.search(text):
+            has_error_or_sensitivity_step = True
+
+    if len(base_roles_seen) >= 2 and any(
+        any(tok in r for tok in ("reference", "calibration", "validation", "qa", "control", "thermal", "optical", "independent"))
+        for r in base_roles_seen
+    ):
+        has_orthogonal_channel_in_steps = True
+
+    if (
+        has_external_reference_lineage
+        or has_split_in_steps
+        or has_orthogonal_channel_in_steps
+        or has_error_or_sensitivity_step
+    ):
+        return []
+
+    fallback_sid = (
+        target_step_ids[0]
+        if target_step_ids
+        else next((s.get("id") for s in steps if isinstance(s, dict) and isinstance(s.get("id"), int)), None)
+    )
+    return [{
+        "code": "unbacked_proxy_verification_in_steps",
+        "step_id": fallback_sid,
+        "message": (
+            f"step {fallback_sid}: proxy measurement has no actual independent reference input, "
+            "orthogonal channel/QA extraction, held-out calibration split, or sensitivity/error "
+            "check in the executable step lineage (self-declared verification prose alone is insufficient)."
+        ),
+    }]
