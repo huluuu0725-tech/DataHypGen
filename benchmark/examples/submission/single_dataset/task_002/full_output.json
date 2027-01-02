@@ -1,0 +1,37 @@
+{
+  "applications": [
+    {
+      "idea_id": "rainfall_01",
+      "research_question": "Across wet seasons in northern Australia, do years with later rainfall onset have fewer wet days in January and February?",
+      "idea_candidate": {
+        "theoretical_mechanism": {
+          "core_hypothesis": "Within a grid cell, later onset is associated with fewer wet days during the following January and February.",
+          "mechanism_chain": "A delayed transition into persistent monsoonal conditions may reduce the frequency of subsequent rain events. A fixed outcome window avoids counting the wait for onset as dry days."
+        },
+        "knowledge_anchor_and_motivation": {
+          "target_variable": "Count of January and February days with at least 1 mm of rain",
+          "predictors": ["Date of first five-day accumulation of at least 25 mm in October through December"]
+        },
+        "falsification_condition": "Reject the directional prediction if the median within-cell rank correlation is nonnegative."
+      },
+      "required_datasets": [],
+      "task_plan": [
+        {
+          "id": "onset",
+          "description": "For each northern Australian CHIRPS cell from 1981 to 2020, sum daily precipitation in rolling five-day windows from October through December. Record the first window end reaching 25 mm. Report seasons without onset separately.",
+          "implementation_hint": {"function_name": "xarray.DataArray.sum"}
+        },
+        {
+          "id": "wet_days",
+          "description": "Count days with rainfall of at least 1 mm in the following January and February for each cell. Exclude incomplete seasons and omit leap days.",
+          "implementation_hint": {"function_name": "xarray.DataArray.sum"}
+        },
+        {
+          "id": "comparison",
+          "description": "Calculate the Spearman rank correlation across seasons within each cell. Report the median across cells and repeat with 20 and 30 mm onset thresholds. Check whether a few anomalous seasons determine the sign by leaving out each season in turn.",
+          "implementation_hint": {"function_name": "scipy.stats.spearmanr"}
+        }
+      ]
+    }
+  ]
+}

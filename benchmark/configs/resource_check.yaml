@@ -1,0 +1,33 @@
+agents:
+  resources_check:
+    remote_probe:
+      timeout_seconds: 300
+      max_retries: 2
+      cache_ttl_seconds: 3600
+    strict_binding_min_score: 0.65
+    dataset_search_limit: 3
+    allow_online_gee_fallback: true
+tools:
+  gee:
+    env_file: .env
+    reload_env_each_call: true
+    api_key_env: GEE_API_KEY
+    project_env: EARTHENGINE_PROJECT
+  capability_index:
+    path: resource_check/data/geo_capability_index.json
+    enabled: true
+  geo_data_search:
+    enabled: true
+    use_database: true
+    data_sources:
+    - GEE
+    - OpenStreetMap
+    - Natural Earth
+    online_top_k: 50
+    online_gee_catalog_timeout_seconds: 300
+    region_hard_filter: true
+    time_hard_filter: true
+    role_hard_filter: true
+    recall_min_score: 0.18
+    weak_bind_min_score: 0.4
+    strong_bind_min_score: 0.65

@@ -3,6 +3,9 @@
   "region_name": "Global tropical terrestrial regions",
   "data_description": {
     "dataset_name": "Hansen Global Forest Change v1.7 (2000-2019) [deprecated]",
+    "dataset_family": [
+      "landsat"
+    ],
     "spatial_coverage": {
       "region_name": "Global tropical terrestrial regions",
       "coverage": "Global mapped land surface; analyses may be restricted to tropical terrestrial regions and valid mapped-land pixels with the `datamask` band."
@@ -21,13 +24,43 @@
     ],
     "unit_of_measurement": {
       "primary_measurement": "`treecover2000` is tree-canopy cover in percent; `loss` and `gain` are binary indicators; `lossyear` is an integer year code; `datamask` is a categorical validity and water mask.",
-      "runtime_hint": "Use `treecover2000` directly in its documented 0-100 percent range; no scale factor is specified. For a 30% forest definition, require `treecover2000 >= 30`. `loss` uses 0 for no loss and 1 for loss. `lossyear` uses 0 for no detected loss and values 1-19 for years 2001-2019. `gain` only represents gain during 2000-2012 and was not updated afterward. `datamask` values are 0=no data, 1=mapped land, and 2=permanent water. This exact catalog asset is deprecated, so availability must be checked before execution; later Hansen versions are not numerically guaranteed to reproduce v1.7."
+      "runtime_hint": "Use `treecover2000` directly in its documented 0-100 percent range; no scale factor is specified. For a 30% forest definition, require `treecover2000 >= 30`. `loss` uses 0 for no loss and 1 for loss. `lossyear` uses 0 for no detected loss and values 1-19 for years 2001-2019. `gain` only represents gain during 2000-2012 and was not updated afterward. `datamask` values are 0=no data, 1=mapped land, and 2=permanent water. This exact catalog asset is deprecated, so availability must be checked before execution; later Hansen versions are not numerically guaranteed to reproduce v1.7.",
+      "unit": "%, year code"
     },
     "data_source": "Hansen/University of Maryland/Google/USGS/NASA, derived from Landsat time-series analysis",
     "gee_asset": {
       "id": "UMD/hansen/global_forest_change_2019_v1_7",
       "type": "image"
-    }
+    },
+    "data_path": "GEE:UMD/hansen/global_forest_change_2019_v1_7",
+    "official_name": "Hansen Global Forest Change v1.7 (2000-2019) [deprecated]",
+    "product_id": "UMD/hansen/global_forest_change_2019_v1_7",
+    "band_names": [
+      "treecover2000",
+      "loss",
+      "gain",
+      "first_b30",
+      "first_b40",
+      "first_b50",
+      "first_b70",
+      "last_b30",
+      "last_b40",
+      "last_b50",
+      "last_b70",
+      "datamask",
+      "lossyear"
+    ],
+    "catalog_bbox": [
+      -180.0,
+      -90.0,
+      180.0,
+      90.0
+    ],
+    "observation": "Tree cover, loss year",
+    "variables": [
+      "Tree cover",
+      "loss year"
+    ]
   },
   "data_path": "GEE:UMD/hansen/global_forest_change_2019_v1_7"
 }

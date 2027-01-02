@@ -3,6 +3,9 @@
   "region_name": "Europe",
   "data_description": {
     "dataset_name": "Sentinel-5P OFFL NO2: Offline Nitrogen Dioxide",
+    "dataset_family": [
+      "copernicus"
+    ],
     "spatial_coverage": {
       "region_name": "Europe",
       "coverage": "European land areas and adjacent regions covered by the global Sentinel-5P orbital swath, with valid observations available according to retrieval conditions."
@@ -22,13 +25,42 @@
     ],
     "unit_of_measurement": {
       "primary_measurement": "NO2 column number density in moles per square meter (mol/m²)",
-      "runtime_hint": "Use tropospheric_NO2_column_number_density for lower-atmosphere-focused analyses and NO2_column_number_density for the total column; both are in mol/m² with catalog scale 1. The L3 asset is produced from L2 by harpconvert spatial binning and retains one grid per orbit. Source pixels were filtered at ingestion using tropospheric-band validity >75% (and >50% for other NO2 fields). Apply region/date filters and aggregate valid observations before comparison. Do not discard all negative columns: only treat values below about -0.001 mol/m² as outliers, consistent with the catalog guidance. cloud_fraction is a fraction (0–1) and may be used for an additional cloud screen."
+      "runtime_hint": "Use tropospheric_NO2_column_number_density for lower-atmosphere-focused analyses and NO2_column_number_density for the total column; both are in mol/m² with catalog scale 1. The L3 asset is produced from L2 by harpconvert spatial binning and retains one grid per orbit. Source pixels were filtered at ingestion using tropospheric-band validity >75% (and >50% for other NO2 fields). Apply region/date filters and aggregate valid observations before comparison. Do not discard all negative columns: only treat values below about -0.001 mol/m² as outliers, consistent with the catalog guidance. cloud_fraction is a fraction (0–1) and may be used for an additional cloud screen.",
+      "unit": "mol/m²"
     },
     "data_source": "European Space Agency Copernicus Sentinel-5P TROPOMI mission",
     "gee_asset": {
       "id": "COPERNICUS/S5P/OFFL/L3_NO2",
       "type": "image_collection"
-    }
+    },
+    "data_path": "GEE:COPERNICUS/S5P/OFFL/L3_NO2",
+    "official_name": "Sentinel-5P OFFL NO2: Offline Nitrogen Dioxide",
+    "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S5P_OFFL_L3_NO2",
+    "product_id": "COPERNICUS/S5P/OFFL/L3_NO2",
+    "band_names": [
+      "NO2_column_number_density",
+      "tropospheric_NO2_column_number_density",
+      "stratospheric_NO2_column_number_density",
+      "NO2_slant_column_number_density",
+      "tropopause_pressure",
+      "absorbing_aerosol_index",
+      "cloud_fraction",
+      "sensor_altitude",
+      "sensor_azimuth_angle",
+      "sensor_zenith_angle",
+      "solar_azimuth_angle",
+      "solar_zenith_angle"
+    ],
+    "catalog_bbox": [
+      -180.0,
+      -90.0,
+      180.0,
+      90.0
+    ],
+    "observation": "Nitrogen dioxide column density",
+    "variables": [
+      "Nitrogen dioxide column density"
+    ]
   },
   "data_path": "GEE:COPERNICUS/S5P/OFFL/L3_NO2"
 }

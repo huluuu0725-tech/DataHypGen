@@ -3,6 +3,9 @@
   "region_name": "Loess Plateau, north-central China",
   "data_description": {
     "dataset_name": "MOD13A2.061 Terra Vegetation Indices 16-Day Global 1km",
+    "dataset_family": [
+      "modis"
+    ],
     "spatial_coverage": {
       "region_name": "Loess Plateau, China",
       "coverage": "Global terrestrial coverage on a 1 km sinusoidal grid, including the loess hills, gullies, terraces and plains of north-central China"
@@ -21,13 +24,43 @@
     ],
     "unit_of_measurement": {
       "primary_measurement": "NDVI and EVI as dimensionless indices, stored with a scale factor of 0.0001",
-      "runtime_hint": "Multiply `NDVI` or `EVI` by 0.0001 to obtain physical index values. Screen pixels with `SummaryQA` for routine filtering, or `DetailedQA` when specific quality bits matter. `sur_refl_b01` through `sur_refl_b07` carry the contributing surface reflectances at the same scale; `ViewZenith`, `SolarZenith` and `RelativeAzimuth` are in degrees with a 0.01 scale. `DayOfYear` gives the Julian day of each composite, which matters when reducing 16-day observations to annual statistics."
+      "runtime_hint": "Multiply `NDVI` or `EVI` by 0.0001 to obtain physical index values. Screen pixels with `SummaryQA` for routine filtering, or `DetailedQA` when specific quality bits matter. `sur_refl_b01` through `sur_refl_b07` carry the contributing surface reflectances at the same scale; `ViewZenith`, `SolarZenith` and `RelativeAzimuth` are in degrees with a 0.01 scale. `DayOfYear` gives the Julian day of each composite, which matters when reducing 16-day observations to annual statistics.",
+      "unit": "dimensionless"
     },
     "data_source": "NASA LP DAAC at the USGS EROS Center, derived from Terra MODIS",
     "gee_asset": {
       "id": "MODIS/061/MOD13A2",
       "type": "image_collection"
-    }
+    },
+    "data_path": "GEE:MODIS/061/MOD13A2",
+    "official_name": "MOD13A2.061 Terra Vegetation Indices 16-Day Global 1km",
+    "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/MODIS_061_MOD13A2",
+    "product_id": "MODIS/061/MOD13A2",
+    "band_names": [
+      "NDVI",
+      "EVI",
+      "DetailedQA",
+      "sur_refl_b01",
+      "sur_refl_b02",
+      "sur_refl_b03",
+      "sur_refl_b07",
+      "ViewZenith",
+      "SolarZenith",
+      "RelativeAzimuth",
+      "DayOfYear",
+      "SummaryQA"
+    ],
+    "catalog_bbox": [
+      -180.0,
+      -90.0,
+      180.0,
+      90.0
+    ],
+    "observation": "NDVI, EVI",
+    "variables": [
+      "NDVI",
+      "EVI"
+    ]
   },
   "data_path": "GEE:MODIS/061/MOD13A2"
 }

@@ -1,1 +1,1 @@
-"""Shared resource evaluation for baseline and benchmark experiments."""
+"""Independent resource assessment for benchmark submissions."""

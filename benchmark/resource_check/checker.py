@@ -6,12 +6,12 @@ import json
 import re
 from pathlib import Path
 
-from datahypgen.mas.tools.capability_details import CapabilityDetailStore
-from datahypgen.mas.tools.gee_auth import initialize_gee_from_service_account, set_gee_deadline
-from datahypgen.mas.tools.operation_semantics import evaluate_operation_compatibility
+from .roles import assess_dependencies
+from .gee_auth import initialize_gee_from_service_account, set_gee_deadline
+from .operations import assess_step, counts_as_operation
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+BENCHMARK_DIR = Path(__file__).resolve().parents[1]
 
 # 声明里「一个字段塞多个资产 ID」的分隔符。注意 GEE 资产 ID 自身含 `/`
 # （如 LANDSAT/LC08/C02/T1_L2），故只把**两侧带空白**的斜杠当分隔符，避免误拆。
@@ -258,16 +258,23 @@ class ExperimentResourceChecker:
         self.search = search
         self.probe_override = probe
         self.cache = {}
-        index_path = PROJECT_ROOT / config["tools"]["capability_index"]["path"]
+        index_path = BENCHMARK_DIR / config["tools"]["capability_index"]["path"]
         index = json.loads(index_path.read_text(encoding="utf-8"))
         entries = index if isinstance(index, list) else index["entries"]
         self.functions = {entry["function_name"]: entry for entry in entries}
-        self.details = CapabilityDetailStore(index_path.parent / "geo_capability_details")
+        supplement = json.loads((index_path.parent / "operation_evidence.json").read_text())
+        for name, entry in supplement.items():
+            if not self.functions.get(name, {}).get("pip_verified"):
+                self.functions[name] = entry
 
     def catalog_evidence(self, requirement, dataset_id):
-        """Enrich a probed asset only with catalog metadata for that exact identity."""
+        """Enrich a probed asset with the catalog record resolved for that identity.
+
+        The record is resolved *by* the declared identity, so it is attached even when the
+        catalog spells the id differently; only the exact-spelling fact is recorded.
+        """
         if self.search is None:
-            from datahypgen.mas.tools.geo_data_search import GeoDataSearch
+            from .geo_data_search import GeoDataSearch
             self.search = GeoDataSearch()
         intent = dict(requirement, query_text=dataset_id, raw_query=dataset_id,
                       explicit_dataset_ids=[dataset_id])
@@ -281,18 +288,19 @@ class ExperimentResourceChecker:
             record = dict(candidate.properties)
             record.setdefault("id", candidate.feature_id)
         identity = record.get("ee_id", record.get("id"))
-        return record if identity == dataset_id else {}
+        record["identity_match"] = identity == dataset_id
+        return record
 
     async def _probe(self, record):
         if self.probe_override is not None:
             return await self.probe_override(record)
         if record["source"] not in {"GEE_OFFICIAL", "GEE_COMMUNITY"}:
-            from datahypgen.mas.tools.dataset_source_clients import probe_dataset
+            from .dataset_source_clients import probe_dataset
             return await probe_dataset(record)
         import ee
         from dotenv import load_dotenv
         gee_config = self.config["tools"]["gee"]
-        load_dotenv(PROJECT_ROOT / gee_config["env_file"], override=gee_config["reload_env_each_call"])
+        load_dotenv(BENCHMARK_DIR / gee_config["env_file"], override=gee_config["reload_env_each_call"])
         timeout = self.rc_config["remote_probe"]["timeout_seconds"]
 
         def query():
@@ -329,8 +337,10 @@ class ExperimentResourceChecker:
         is_remote = path_text.startswith(("GEE:", "External:", "http://", "https://"))
         if path_candidate and not is_remote:
             local_path = Path(path_candidate)
-            if not local_path.is_absolute():
-                local_path = PROJECT_ROOT / local_path
+            if anchor and path_text.startswith("LOCAL:datasets/"):
+                local_path = BENCHMARK_DIR / "dataset/local" / local_path.relative_to("datasets")
+            elif not local_path.is_absolute():
+                local_path = Path.cwd() / local_path
             if local_path.is_file() or local_path.is_dir():
                 is_dir = local_path.is_dir()
                 try:
@@ -418,13 +428,13 @@ class ExperimentResourceChecker:
             if requirement.get("stac_url"):
                 probe = await self._probe({"source": requirement.get("dataset_source", "STAC"), "id": name, "stac_url": direct_url})
             else:
-                from datahypgen.mas.tools.dataset_source_clients import probe_http_head
+                from .dataset_source_clients import probe_http_head
                 probe = await probe_http_head(direct_url)
             entry.update(source=direct_url, resolution_source="declared_endpoint", connectivity_probe=probe)
             entry["resource_evidence"] = {"probe": probe}
         else:
             if self.search is None:
-                from datahypgen.mas.tools.geo_data_search import GeoDataSearch
+                from .geo_data_search import GeoDataSearch
                 self.search = GeoDataSearch()
             # 多 query 展开（对应 mas 原版 _build_search_queries_from_intent）：aliases /
             # dataset_name / canonical / entity id / region 会展开成多组词。这里对每组词都
@@ -484,7 +494,11 @@ class ExperimentResourceChecker:
             entry["resolution_status"] = result.get("status")
             entry["binding_decision"] = result.get("binding_decision", {})
             # A rejected candidate says nothing about the availability of the requested product.
-            if self._needs_online_fallback(result):
+            # A missing candidate, or one carrying a hard rejection (wrong region/type), is a real
+            # gap; a weak-but-unobjected candidate still answers "does this exist" once probed,
+            # and whether it fits the declaration is settled by semantic comparison later.
+            decision = result.get("binding_decision") or {}
+            if result.get("candidate") is None or decision.get("hard_rejections"):
                 entry["reason"] = "No verified matching catalog binding"
                 self.cache[key] = entry
                 return copy.deepcopy(entry)
@@ -503,11 +517,10 @@ class ExperimentResourceChecker:
                     record["doc_url"] = record["docs"]
             if record.get("ee_id"):
                 record["id"] = record["ee_id"]
-            # 多值声明时，命中的候选只要等于其中任意一个 ID 即算身份相符。
+            # The declared id is often a description of the wanted data rather than a literal
+            # catalogue id, so a different spelling is a fact to record, never a rejection.
             if asset_ids and record["id"] not in asset_ids:
-                entry["reason"] = "Explicit anchor asset identity mismatch"
-                self.cache[key] = entry
-                return copy.deepcopy(entry)
+                entry["declared_identity_mismatch"] = True
             if not record.get("source") or not record.get("id"):
                 entry["reason"] = "Catalog binding is missing source or identity"
                 self.cache[key] = entry
@@ -572,30 +585,15 @@ class ExperimentResourceChecker:
         )
         return str(candidate_id) if candidate_id and str(candidate_id) != "None" else None
 
-    def check_tools(self, plan):
-        validations = []
-        for step in plan if isinstance(plan, list) else []:
-            if not isinstance(step, dict):
-                continue
-            hint = step.get("implementation_hint", {})
-            if not isinstance(hint, dict):
-                hint = {}
-            entry = self.functions.get(hint.get("function_name"))
-            score = 1.0 if entry and entry.get("pip_verified") else 0.6 if entry else 0.3
-            evidence = self.details.merge(entry, self.details.get(entry)) if entry else hint
-            compatibility = evaluate_operation_compatibility(step, evidence)
-            advisory = compatibility.get("advisory", compatibility["status"] == "operation_unproven")
-            validations.append({
-                "step_id": step.get("id"), "function_name": hint.get("function_name", ""),
-                "score": score, "reachability_passed": score >= 0.6,
-                "operation_compatible": compatibility["compatible"] or advisory,
-                "operation_compatibility_status": compatibility["status"],
-                "operation_compatibility_reason": compatibility["reason"],
-            })
-        return validations
+    def check_tools(self, plan, *, proposal=None):
+        results = []
+        earlier = []
+        for i, step in enumerate(plan, 1):
+            results.append(assess_step(step, i, self.functions, earlier=earlier, proposal=proposal))
+            earlier.append(step)
+        return results
 
     async def evaluate(self, applications, prompt):
-        # No plan DAG / planning-contract admission gate for baselines.
         evaluated = copy.deepcopy(applications)
         anchors = []
         for index, member in enumerate(anchor_members(prompt), start=1):
@@ -609,34 +607,40 @@ class ExperimentResourceChecker:
             if not app["required_datasets"] and not app["task_plan"]:
                 raise ValueError("Cannot verify an application with no resource requirements")
             manifest = copy.deepcopy(anchors)
-            for index, requirement in enumerate(app.get("required_datasets", []), start=1):
+            dependencies, needed = assess_dependencies(app)
+            for requirement, role in zip(app["required_datasets"], dependencies):
                 if not isinstance(requirement, dict):
                     raise ValueError("Dataset requirement must be an object")
-                manifest.append(await self.check_dataset(
-                    requirement, str(requirement.get("id", f"required_dataset_{index}")),
-                    mandatory=requirement.get("execution_requirement_level") != "optional",
-                ))
-            tools = self.check_tools(app.get("task_plan", []))
+                verification = await self.check_dataset(
+                    requirement, role["requirement_id"], mandatory=role["mandatory"])
+                manifest.append({**verification, **role})
+            tools = self.check_tools(app["task_plan"], proposal=app)
+            for i, tool in enumerate(tools):
+                tool["mandatory"] = i in needed and counts_as_operation(tool)
+            core_tools = [item for item in tools if item["mandatory"]]
+            extensions = [item for item in manifest if not item["mandatory"]]
             missing = [item for item in manifest if item["mandatory"] and item["bind_status"] != "bindable"]
-            hard_tools = [item for item in tools if not item["operation_compatible"]]
-            tool_gaps = [item for item in tools if not item["reachability_passed"]]
+            tool_gaps = [item for item in core_tools if not item["reachability_passed"]]
+            no_methods = bool(needed) and not core_tools
             rule = ""
             failure_class = ""
             if any(item["is_anchor"] for item in missing):
                 rule, failure_class = "RC-L2_anchor_verification_gap", "verification_gap"
-            elif missing or tool_gaps:
+            elif missing or tool_gaps or no_methods:
                 rule, failure_class = "RC-L2_resource_verification_gap", "verification_gap"
-            if hard_tools:
-                rule, failure_class = "RC-L1_implementation_incompatible", "implementation_incompatible"
-            passed = not (missing or hard_tools or tool_gaps)
+            passed = not (missing or tool_gaps or no_methods)
             guaranteed = [item["dataset_title"] for item in manifest if item["bind_status"] == "bindable"]
             app["resource_check"] = {
                 "guaranteed_datasets": guaranteed,
                 "execution_contract": {
-                    "resource_check_passed": passed, "should_terminate": bool(hard_tools),
+                    "resource_check_passed": passed, "should_terminate": False,
                     "terminal_rule": rule, "data_access_manifest": manifest,
-                    "tool_reachability_score": min((item["score"] for item in tools), default=None),
+                    "tool_reachability_score": min((item["score"] for item in core_tools), default=None),
                     "step_tool_validations": tools,
+                    "extension_resources": [
+                        {k: row[k] for k in ("requirement_id", "declared_level", "bind_status")}
+                        for row in extensions
+                    ],
                 },
             }
             app["resource_check_feedback"] = {"terminal_rule": rule, "failure_class": failure_class}

@@ -8,6 +8,9 @@
       "role": "grace_storage_input",
       "data_description": {
         "dataset_name": "GRACE/GRACE-FO terrestrial water-storage mass grids",
+        "dataset_family": [
+          "grace"
+        ],
         "data_type": "Monthly satellite-gravimetry raster time series",
         "data_format": "Role-labeled raster or time-series data",
         "data_path": "GEE:NASA/GRACE/MASS_GRIDS/LAND",
@@ -19,7 +22,32 @@
           "Spatial-temporal alignment",
           "Role-specific feature construction",
           "Mechanism or validation analysis"
-        ]
+        ],
+        "official_name": "GRACE Monthly Mass Grids - Land [deprecated]",
+        "product_id": "NASA/GRACE/MASS_GRIDS/LAND",
+        "data_source": "NASA Jet Propulsion Laboratory",
+        "temporal_coverage": "Catalog snapshot: 2002-04-01 to 2017-01-07",
+        "band_names": [
+          "lwe_thickness_csr",
+          "lwe_thickness_gfz",
+          "lwe_thickness_jpl"
+        ],
+        "catalog_bbox": [
+          -180.0,
+          -90.0,
+          180.0,
+          90.0
+        ],
+        "spatial_resolution": "111320 m",
+        "observation": "Water storage anomaly",
+        "variables": [
+          "Water storage anomaly"
+        ],
+        "unit_of_measurement": {
+          "primary_measurement": "Water storage anomaly",
+          "unit": "cm equivalent water height"
+        },
+        "temporal_unit": "Monthly"
       },
       "data_path": "GEE:NASA/GRACE/MASS_GRIDS/LAND"
     },
@@ -38,7 +66,18 @@
           "Spatial-temporal alignment",
           "Role-specific feature construction",
           "Mechanism or validation analysis"
-        ]
+        ],
+        "catalog_url": "https://api.waterdata.usgs.gov/ogcapi/v0/collections/field-measurements/items?f=json&parameter_code=72019&state_code=06&limit=1000",
+        "observation": "Groundwater level",
+        "variables": [
+          "Groundwater level"
+        ],
+        "unit_of_measurement": {
+          "primary_measurement": "Groundwater level",
+          "unit": "level relative to station datum"
+        },
+        "spatial_resolution": "Well location",
+        "temporal_unit": "Station observation"
       },
       "data_path": "API:https://api.waterdata.usgs.gov/ogcapi/v0/collections/field-measurements/items?f=json&parameter_code=72019&state_code=06&limit=1000"
     },
@@ -46,6 +85,9 @@
       "role": "precipitation_driver",
       "data_description": {
         "dataset_name": "TRMM/IMERG precipitation estimates",
+        "dataset_family": [
+          "imerg"
+        ],
         "data_type": "Gridded precipitation time series",
         "data_format": "Role-labeled raster or time-series data",
         "data_path": "GEE:NASA/GPM_L3/IMERG_V07",
@@ -57,7 +99,39 @@
           "Spatial-temporal alignment",
           "Role-specific feature construction",
           "Mechanism or validation analysis"
-        ]
+        ],
+        "official_name": "GPM: Global Precipitation Measurement (GPM) Release 07",
+        "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/NASA_GPM_L3_IMERG_V07",
+        "product_id": "NASA/GPM_L3/IMERG_V07",
+        "data_source": "NASA GES DISC at NASA Goddard Space Flight Center",
+        "temporal_coverage": "Catalog snapshot: 1998-01-01 to 2026-07-06",
+        "band_names": [
+          "MWobservationTime",
+          "MWprecipSource",
+          "MWprecipitation",
+          "IRinfluence",
+          "IRprecipitation",
+          "precipitation",
+          "precipitationUncal",
+          "probabilityLiquidPrecipitation",
+          "randomError"
+        ],
+        "catalog_bbox": [
+          -180.0,
+          -90.0,
+          180.0,
+          90.0
+        ],
+        "spatial_resolution": "11132 m",
+        "temporal_unit": "30 minute (cadence)",
+        "observation": "Precipitation rate",
+        "variables": [
+          "Precipitation rate"
+        ],
+        "unit_of_measurement": {
+          "primary_measurement": "Precipitation rate",
+          "unit": "mm/h"
+        }
       },
       "data_path": "GEE:NASA/GPM_L3/IMERG_V07"
     }
@@ -65,6 +139,9 @@
   "data_descriptions": [
     {
       "dataset_name": "GRACE/GRACE-FO terrestrial water-storage mass grids",
+      "dataset_family": [
+        "grace"
+      ],
       "data_type": "Monthly satellite-gravimetry raster time series",
       "data_format": "Role-labeled raster or time-series data",
       "data_path": "GEE:NASA/GRACE/MASS_GRIDS/LAND",
@@ -76,7 +153,32 @@
         "Spatial-temporal alignment",
         "Role-specific feature construction",
         "Mechanism or validation analysis"
-      ]
+      ],
+      "official_name": "GRACE Monthly Mass Grids - Land [deprecated]",
+      "product_id": "NASA/GRACE/MASS_GRIDS/LAND",
+      "data_source": "NASA Jet Propulsion Laboratory",
+      "temporal_coverage": "Catalog snapshot: 2002-04-01 to 2017-01-07",
+      "band_names": [
+        "lwe_thickness_csr",
+        "lwe_thickness_gfz",
+        "lwe_thickness_jpl"
+      ],
+      "catalog_bbox": [
+        -180.0,
+        -90.0,
+        180.0,
+        90.0
+      ],
+      "spatial_resolution": "111320 m",
+      "observation": "Water storage anomaly",
+      "variables": [
+        "Water storage anomaly"
+      ],
+      "unit_of_measurement": {
+        "primary_measurement": "Water storage anomaly",
+        "unit": "cm equivalent water height"
+      },
+      "temporal_unit": "Monthly"
     },
     {
       "dataset_name": "In-situ groundwater-level observations",
@@ -91,10 +193,24 @@
         "Spatial-temporal alignment",
         "Role-specific feature construction",
         "Mechanism or validation analysis"
-      ]
+      ],
+      "catalog_url": "https://api.waterdata.usgs.gov/ogcapi/v0/collections/field-measurements/items?f=json&parameter_code=72019&state_code=06&limit=1000",
+      "observation": "Groundwater level",
+      "variables": [
+        "Groundwater level"
+      ],
+      "unit_of_measurement": {
+        "primary_measurement": "Groundwater level",
+        "unit": "level relative to station datum"
+      },
+      "spatial_resolution": "Well location",
+      "temporal_unit": "Station observation"
     },
     {
       "dataset_name": "TRMM/IMERG precipitation estimates",
+      "dataset_family": [
+        "imerg"
+      ],
       "data_type": "Gridded precipitation time series",
       "data_format": "Role-labeled raster or time-series data",
       "data_path": "GEE:NASA/GPM_L3/IMERG_V07",
@@ -106,7 +222,39 @@
         "Spatial-temporal alignment",
         "Role-specific feature construction",
         "Mechanism or validation analysis"
-      ]
+      ],
+      "official_name": "GPM: Global Precipitation Measurement (GPM) Release 07",
+      "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/NASA_GPM_L3_IMERG_V07",
+      "product_id": "NASA/GPM_L3/IMERG_V07",
+      "data_source": "NASA GES DISC at NASA Goddard Space Flight Center",
+      "temporal_coverage": "Catalog snapshot: 1998-01-01 to 2026-07-06",
+      "band_names": [
+        "MWobservationTime",
+        "MWprecipSource",
+        "MWprecipitation",
+        "IRinfluence",
+        "IRprecipitation",
+        "precipitation",
+        "precipitationUncal",
+        "probabilityLiquidPrecipitation",
+        "randomError"
+      ],
+      "catalog_bbox": [
+        -180.0,
+        -90.0,
+        180.0,
+        90.0
+      ],
+      "spatial_resolution": "11132 m",
+      "temporal_unit": "30 minute (cadence)",
+      "observation": "Precipitation rate",
+      "variables": [
+        "Precipitation rate"
+      ],
+      "unit_of_measurement": {
+        "primary_measurement": "Precipitation rate",
+        "unit": "mm/h"
+      }
     }
   ],
   "data_paths": [
@@ -124,6 +272,9 @@
         "role": "grace_storage_input",
         "data_description": {
           "dataset_name": "GRACE/GRACE-FO terrestrial water-storage mass grids",
+          "dataset_family": [
+            "grace"
+          ],
           "data_type": "Monthly satellite-gravimetry raster time series",
           "data_format": "Role-labeled raster or time-series data",
           "data_path": "GEE:NASA/GRACE/MASS_GRIDS/LAND",
@@ -135,7 +286,32 @@
             "Spatial-temporal alignment",
             "Role-specific feature construction",
             "Mechanism or validation analysis"
-          ]
+          ],
+          "official_name": "GRACE Monthly Mass Grids - Land [deprecated]",
+          "product_id": "NASA/GRACE/MASS_GRIDS/LAND",
+          "data_source": "NASA Jet Propulsion Laboratory",
+          "temporal_coverage": "Catalog snapshot: 2002-04-01 to 2017-01-07",
+          "band_names": [
+            "lwe_thickness_csr",
+            "lwe_thickness_gfz",
+            "lwe_thickness_jpl"
+          ],
+          "catalog_bbox": [
+            -180.0,
+            -90.0,
+            180.0,
+            90.0
+          ],
+          "spatial_resolution": "111320 m",
+          "observation": "Water storage anomaly",
+          "variables": [
+            "Water storage anomaly"
+          ],
+          "unit_of_measurement": {
+            "primary_measurement": "Water storage anomaly",
+            "unit": "cm equivalent water height"
+          },
+          "temporal_unit": "Monthly"
         },
         "data_path": "GEE:NASA/GRACE/MASS_GRIDS/LAND"
       },
@@ -154,7 +330,18 @@
             "Spatial-temporal alignment",
             "Role-specific feature construction",
             "Mechanism or validation analysis"
-          ]
+          ],
+          "catalog_url": "https://api.waterdata.usgs.gov/ogcapi/v0/collections/field-measurements/items?f=json&parameter_code=72019&state_code=06&limit=1000",
+          "observation": "Groundwater level",
+          "variables": [
+            "Groundwater level"
+          ],
+          "unit_of_measurement": {
+            "primary_measurement": "Groundwater level",
+            "unit": "level relative to station datum"
+          },
+          "spatial_resolution": "Well location",
+          "temporal_unit": "Station observation"
         },
         "data_path": "API:https://api.waterdata.usgs.gov/ogcapi/v0/collections/field-measurements/items?f=json&parameter_code=72019&state_code=06&limit=1000"
       },
@@ -162,6 +349,9 @@
         "role": "precipitation_driver",
         "data_description": {
           "dataset_name": "TRMM/IMERG precipitation estimates",
+          "dataset_family": [
+            "imerg"
+          ],
           "data_type": "Gridded precipitation time series",
           "data_format": "Role-labeled raster or time-series data",
           "data_path": "GEE:NASA/GPM_L3/IMERG_V07",
@@ -173,7 +363,39 @@
             "Spatial-temporal alignment",
             "Role-specific feature construction",
             "Mechanism or validation analysis"
-          ]
+          ],
+          "official_name": "GPM: Global Precipitation Measurement (GPM) Release 07",
+          "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/NASA_GPM_L3_IMERG_V07",
+          "product_id": "NASA/GPM_L3/IMERG_V07",
+          "data_source": "NASA GES DISC at NASA Goddard Space Flight Center",
+          "temporal_coverage": "Catalog snapshot: 1998-01-01 to 2026-07-06",
+          "band_names": [
+            "MWobservationTime",
+            "MWprecipSource",
+            "MWprecipitation",
+            "IRinfluence",
+            "IRprecipitation",
+            "precipitation",
+            "precipitationUncal",
+            "probabilityLiquidPrecipitation",
+            "randomError"
+          ],
+          "catalog_bbox": [
+            -180.0,
+            -90.0,
+            180.0,
+            90.0
+          ],
+          "spatial_resolution": "11132 m",
+          "temporal_unit": "30 minute (cadence)",
+          "observation": "Precipitation rate",
+          "variables": [
+            "Precipitation rate"
+          ],
+          "unit_of_measurement": {
+            "primary_measurement": "Precipitation rate",
+            "unit": "mm/h"
+          }
         },
         "data_path": "GEE:NASA/GPM_L3/IMERG_V07"
       }

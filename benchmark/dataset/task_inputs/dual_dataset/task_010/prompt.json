@@ -7,6 +7,10 @@
       "role": "sentinel2_vegetation_condition",
       "data_description": {
         "dataset_name": "Sentinel-2 MSI Level-2A Surface Reflectance Harmonized",
+        "dataset_family": [
+          "copernicus",
+          "sentinel2"
+        ],
         "data_type": "Sentinel-2 MSI surface-reflectance time-series observations for vegetation and burn-condition indices",
         "data_format": "Google Earth Engine ImageCollection",
         "data_path": "GEE:COPERNICUS/S2_SR_HARMONIZED",
@@ -25,7 +29,30 @@
           "Compute vegetation and moisture indices such as NDVI, NDMI and NBR",
           "Compute burn-severity contrasts such as dNBR from pre-fire and post-fire observations",
           "Align Sentinel-2 vegetation/burn-condition indicators with Sentinel-5P CO observations"
-        ]
+        ],
+        "official_name": "Harmonized Sentinel-2 MSI: MultiSpectral Instrument, Level-2A (SR)",
+        "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S2_SR_HARMONIZED",
+        "product_id": "COPERNICUS/S2_SR_HARMONIZED",
+        "data_source": "European Union/ESA/Copernicus",
+        "band_names": [
+          "MSK_CLDPRB",
+          "MSK_SNWPRB",
+          "SCL"
+        ],
+        "catalog_bbox": [
+          -180.0,
+          -56.0,
+          180.0,
+          83.0
+        ],
+        "observation": "Surface reflectance",
+        "variables": [
+          "Surface reflectance"
+        ],
+        "unit_of_measurement": {
+          "primary_measurement": "Surface reflectance",
+          "unit": "dimensionless"
+        }
       },
       "data_path": "GEE:COPERNICUS/S2_SR_HARMONIZED"
     },
@@ -33,6 +60,9 @@
       "role": "sentinel5p_co_column",
       "data_description": {
         "dataset_name": "Sentinel-5P TROPOMI Offline Carbon Monoxide (CO)",
+        "dataset_family": [
+          "copernicus"
+        ],
         "data_type": "TROPOMI carbon monoxide total-column observations",
         "data_format": "Google Earth Engine ImageCollection",
         "data_path": "GEE:COPERNICUS/S5P/OFFL/L3_CO",
@@ -41,7 +71,10 @@
           "type": "image_collection"
         },
         "primary_band": "CO_column_number_density",
-        "unit_of_measurement": "mol/m^2",
+        "unit_of_measurement": {
+          "unit": "mol/m^2",
+          "primary_measurement": "Carbon monoxide column density"
+        },
         "spatial_resolution": "0.01 degree Level-3 grid",
         "temporal_unit": "Daily orbit-derived Level-3 images",
         "temporal_coverage": "2018-06-28 to present, subject to catalog holdings at evaluation time",
@@ -53,6 +86,30 @@
           "Extract carbon monoxide column density around wildfire events",
           "Compute pre-fire, active-fire and post-fire CO anomalies",
           "Align atmospheric CO changes with Sentinel-2 burn and vegetation-condition indicators"
+        ],
+        "official_name": "Sentinel-5P OFFL CO: Offline Carbon Monoxide",
+        "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S5P_OFFL_L3_CO",
+        "product_id": "COPERNICUS/S5P/OFFL/L3_CO",
+        "data_source": "European Union/ESA/Copernicus",
+        "band_names": [
+          "CO_column_number_density",
+          "H2O_column_number_density",
+          "cloud_height",
+          "sensor_altitude",
+          "sensor_azimuth_angle",
+          "sensor_zenith_angle",
+          "solar_azimuth_angle",
+          "solar_zenith_angle"
+        ],
+        "catalog_bbox": [
+          -180.0,
+          -90.0,
+          180.0,
+          90.0
+        ],
+        "observation": "Carbon monoxide column density",
+        "variables": [
+          "Carbon monoxide column density"
         ]
       },
       "data_path": "GEE:COPERNICUS/S5P/OFFL/L3_CO"
@@ -61,6 +118,10 @@
   "data_descriptions": [
     {
       "dataset_name": "Sentinel-2 MSI Level-2A Surface Reflectance Harmonized",
+      "dataset_family": [
+        "copernicus",
+        "sentinel2"
+      ],
       "data_type": "Sentinel-2 MSI surface-reflectance time-series observations for vegetation and burn-condition indices",
       "data_format": "Google Earth Engine ImageCollection",
       "data_path": "GEE:COPERNICUS/S2_SR_HARMONIZED",
@@ -79,10 +140,36 @@
         "Compute vegetation and moisture indices such as NDVI, NDMI and NBR",
         "Compute burn-severity contrasts such as dNBR from pre-fire and post-fire observations",
         "Align Sentinel-2 vegetation/burn-condition indicators with Sentinel-5P CO observations"
-      ]
+      ],
+      "official_name": "Harmonized Sentinel-2 MSI: MultiSpectral Instrument, Level-2A (SR)",
+      "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S2_SR_HARMONIZED",
+      "product_id": "COPERNICUS/S2_SR_HARMONIZED",
+      "data_source": "European Union/ESA/Copernicus",
+      "band_names": [
+        "MSK_CLDPRB",
+        "MSK_SNWPRB",
+        "SCL"
+      ],
+      "catalog_bbox": [
+        -180.0,
+        -56.0,
+        180.0,
+        83.0
+      ],
+      "observation": "Surface reflectance",
+      "variables": [
+        "Surface reflectance"
+      ],
+      "unit_of_measurement": {
+        "primary_measurement": "Surface reflectance",
+        "unit": "dimensionless"
+      }
     },
     {
       "dataset_name": "Sentinel-5P TROPOMI Offline Carbon Monoxide (CO)",
+      "dataset_family": [
+        "copernicus"
+      ],
       "data_type": "TROPOMI carbon monoxide total-column observations",
       "data_format": "Google Earth Engine ImageCollection",
       "data_path": "GEE:COPERNICUS/S5P/OFFL/L3_CO",
@@ -91,7 +178,10 @@
         "type": "image_collection"
       },
       "primary_band": "CO_column_number_density",
-      "unit_of_measurement": "mol/m^2",
+      "unit_of_measurement": {
+        "unit": "mol/m^2",
+        "primary_measurement": "Carbon monoxide column density"
+      },
       "spatial_resolution": "0.01 degree Level-3 grid",
       "temporal_unit": "Daily orbit-derived Level-3 images",
       "temporal_coverage": "2018-06-28 to present, subject to catalog holdings at evaluation time",
@@ -103,6 +193,30 @@
         "Extract carbon monoxide column density around wildfire events",
         "Compute pre-fire, active-fire and post-fire CO anomalies",
         "Align atmospheric CO changes with Sentinel-2 burn and vegetation-condition indicators"
+      ],
+      "official_name": "Sentinel-5P OFFL CO: Offline Carbon Monoxide",
+      "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S5P_OFFL_L3_CO",
+      "product_id": "COPERNICUS/S5P/OFFL/L3_CO",
+      "data_source": "European Union/ESA/Copernicus",
+      "band_names": [
+        "CO_column_number_density",
+        "H2O_column_number_density",
+        "cloud_height",
+        "sensor_altitude",
+        "sensor_azimuth_angle",
+        "sensor_zenith_angle",
+        "solar_azimuth_angle",
+        "solar_zenith_angle"
+      ],
+      "catalog_bbox": [
+        -180.0,
+        -90.0,
+        180.0,
+        90.0
+      ],
+      "observation": "Carbon monoxide column density",
+      "variables": [
+        "Carbon monoxide column density"
       ]
     }
   ],
@@ -120,6 +234,10 @@
         "role": "sentinel2_vegetation_condition",
         "data_description": {
           "dataset_name": "Sentinel-2 MSI Level-2A Surface Reflectance Harmonized",
+          "dataset_family": [
+            "copernicus",
+            "sentinel2"
+          ],
           "data_type": "Sentinel-2 MSI surface-reflectance time-series observations for vegetation and burn-condition indices",
           "data_format": "Google Earth Engine ImageCollection",
           "data_path": "GEE:COPERNICUS/S2_SR_HARMONIZED",
@@ -138,7 +256,30 @@
             "Compute vegetation and moisture indices such as NDVI, NDMI and NBR",
             "Compute burn-severity contrasts such as dNBR from pre-fire and post-fire observations",
             "Align Sentinel-2 vegetation/burn-condition indicators with Sentinel-5P CO observations"
-          ]
+          ],
+          "official_name": "Harmonized Sentinel-2 MSI: MultiSpectral Instrument, Level-2A (SR)",
+          "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S2_SR_HARMONIZED",
+          "product_id": "COPERNICUS/S2_SR_HARMONIZED",
+          "data_source": "European Union/ESA/Copernicus",
+          "band_names": [
+            "MSK_CLDPRB",
+            "MSK_SNWPRB",
+            "SCL"
+          ],
+          "catalog_bbox": [
+            -180.0,
+            -56.0,
+            180.0,
+            83.0
+          ],
+          "observation": "Surface reflectance",
+          "variables": [
+            "Surface reflectance"
+          ],
+          "unit_of_measurement": {
+            "primary_measurement": "Surface reflectance",
+            "unit": "dimensionless"
+          }
         },
         "data_path": "GEE:COPERNICUS/S2_SR_HARMONIZED"
       },
@@ -146,6 +287,9 @@
         "role": "sentinel5p_co_column",
         "data_description": {
           "dataset_name": "Sentinel-5P TROPOMI Offline Carbon Monoxide (CO)",
+          "dataset_family": [
+            "copernicus"
+          ],
           "data_type": "TROPOMI carbon monoxide total-column observations",
           "data_format": "Google Earth Engine ImageCollection",
           "data_path": "GEE:COPERNICUS/S5P/OFFL/L3_CO",
@@ -154,7 +298,10 @@
             "type": "image_collection"
           },
           "primary_band": "CO_column_number_density",
-          "unit_of_measurement": "mol/m^2",
+          "unit_of_measurement": {
+            "unit": "mol/m^2",
+            "primary_measurement": "Carbon monoxide column density"
+          },
           "spatial_resolution": "0.01 degree Level-3 grid",
           "temporal_unit": "Daily orbit-derived Level-3 images",
           "temporal_coverage": "2018-06-28 to present, subject to catalog holdings at evaluation time",
@@ -166,6 +313,30 @@
             "Extract carbon monoxide column density around wildfire events",
             "Compute pre-fire, active-fire and post-fire CO anomalies",
             "Align atmospheric CO changes with Sentinel-2 burn and vegetation-condition indicators"
+          ],
+          "official_name": "Sentinel-5P OFFL CO: Offline Carbon Monoxide",
+          "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S5P_OFFL_L3_CO",
+          "product_id": "COPERNICUS/S5P/OFFL/L3_CO",
+          "data_source": "European Union/ESA/Copernicus",
+          "band_names": [
+            "CO_column_number_density",
+            "H2O_column_number_density",
+            "cloud_height",
+            "sensor_altitude",
+            "sensor_azimuth_angle",
+            "sensor_zenith_angle",
+            "solar_azimuth_angle",
+            "solar_zenith_angle"
+          ],
+          "catalog_bbox": [
+            -180.0,
+            -90.0,
+            180.0,
+            90.0
+          ],
+          "observation": "Carbon monoxide column density",
+          "variables": [
+            "Carbon monoxide column density"
           ]
         },
         "data_path": "GEE:COPERNICUS/S5P/OFFL/L3_CO"

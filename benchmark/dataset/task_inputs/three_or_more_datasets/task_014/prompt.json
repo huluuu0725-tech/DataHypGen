@@ -7,6 +7,9 @@
       "role": "landsat_optical_input",
       "data_description": {
         "dataset_name": "Landsat Collection 2 Level-2 Surface Reflectance",
+        "dataset_family": [
+          "landsat"
+        ],
         "data_type": "Multispectral surface-reflectance image collection",
         "data_format": "Role-labeled raster or time-series data",
         "data_path": "GEE:LANDSAT/LC08/C02/T1_L2",
@@ -18,7 +21,28 @@
           "Spatial-temporal alignment",
           "Role-specific feature construction",
           "Mechanism or validation analysis"
-        ]
+        ],
+        "official_name": "USGS Landsat 8 Level 2, Collection 2, Tier 1",
+        "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/LANDSAT_LC08_C02_T1_L2",
+        "product_id": "LANDSAT/LC08/C02/T1_L2",
+        "data_source": "USGS",
+        "temporal_coverage": "Catalog snapshot: 2013-03-18 to 2026-06-22",
+        "catalog_bbox": [
+          -180.0,
+          -90.0,
+          180.0,
+          90.0
+        ],
+        "spatial_resolution": "30 m",
+        "temporal_unit": "16 day (revisit interval)",
+        "observation": "Surface reflectance",
+        "variables": [
+          "Surface reflectance"
+        ],
+        "unit_of_measurement": {
+          "primary_measurement": "Surface reflectance",
+          "unit": "dimensionless"
+        }
       },
       "data_path": "GEE:LANDSAT/LC08/C02/T1_L2"
     },
@@ -26,6 +50,9 @@
       "role": "modis_temporal_input",
       "data_description": {
         "dataset_name": "MODIS Terra Surface Reflectance / Vegetation Indices",
+        "dataset_family": [
+          "modis"
+        ],
         "data_type": "8-day MODIS surface-reflectance and vegetation-index composites",
         "data_format": "Role-labeled raster or time-series data",
         "data_path": "GEE:MODIS/061/MOD09A1; GEE:MODIS/061/MOD13A1",
@@ -37,7 +64,23 @@
           "Spatial-temporal alignment",
           "Role-specific feature construction",
           "Mechanism or validation analysis"
-        ]
+        ],
+        "product_ids": [
+          "MODIS/061/MOD09A1",
+          "MODIS/061/MOD13A1"
+        ],
+        "observation": "Surface reflectance, NDVI, EVI",
+        "variables": [
+          "Surface reflectance",
+          "NDVI",
+          "EVI"
+        ],
+        "unit_of_measurement": {
+          "primary_measurement": "Surface reflectance, NDVI, EVI",
+          "unit": "dimensionless"
+        },
+        "spatial_resolution": "500 m",
+        "temporal_unit": "8 and 16 days"
       },
       "data_path": "GEE:MODIS/061/MOD09A1; GEE:MODIS/061/MOD13A1"
     },
@@ -45,6 +88,10 @@
       "role": "vegetation_index_input",
       "data_description": {
         "dataset_name": "NDVI vegetation-index time series",
+        "dataset_family": [
+          "modis",
+          "landsat"
+        ],
         "data_type": "Vegetation-index raster time series",
         "data_format": "Role-labeled raster or time-series data",
         "data_path": "Derived: NDVI from Landsat/MODIS",
@@ -56,7 +103,17 @@
           "Spatial-temporal alignment",
           "Role-specific feature construction",
           "Mechanism or validation analysis"
-        ]
+        ],
+        "observation": "NDVI",
+        "variables": [
+          "NDVI"
+        ],
+        "unit_of_measurement": {
+          "primary_measurement": "NDVI",
+          "unit": "dimensionless"
+        },
+        "spatial_resolution": "Source grid",
+        "temporal_unit": "Source acquisition interval"
       },
       "data_path": "Derived: NDVI from Landsat/MODIS"
     }
@@ -64,6 +121,9 @@
   "data_descriptions": [
     {
       "dataset_name": "Landsat Collection 2 Level-2 Surface Reflectance",
+      "dataset_family": [
+        "landsat"
+      ],
       "data_type": "Multispectral surface-reflectance image collection",
       "data_format": "Role-labeled raster or time-series data",
       "data_path": "GEE:LANDSAT/LC08/C02/T1_L2",
@@ -75,10 +135,34 @@
         "Spatial-temporal alignment",
         "Role-specific feature construction",
         "Mechanism or validation analysis"
-      ]
+      ],
+      "official_name": "USGS Landsat 8 Level 2, Collection 2, Tier 1",
+      "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/LANDSAT_LC08_C02_T1_L2",
+      "product_id": "LANDSAT/LC08/C02/T1_L2",
+      "data_source": "USGS",
+      "temporal_coverage": "Catalog snapshot: 2013-03-18 to 2026-06-22",
+      "catalog_bbox": [
+        -180.0,
+        -90.0,
+        180.0,
+        90.0
+      ],
+      "spatial_resolution": "30 m",
+      "temporal_unit": "16 day (revisit interval)",
+      "observation": "Surface reflectance",
+      "variables": [
+        "Surface reflectance"
+      ],
+      "unit_of_measurement": {
+        "primary_measurement": "Surface reflectance",
+        "unit": "dimensionless"
+      }
     },
     {
       "dataset_name": "MODIS Terra Surface Reflectance / Vegetation Indices",
+      "dataset_family": [
+        "modis"
+      ],
       "data_type": "8-day MODIS surface-reflectance and vegetation-index composites",
       "data_format": "Role-labeled raster or time-series data",
       "data_path": "GEE:MODIS/061/MOD09A1; GEE:MODIS/061/MOD13A1",
@@ -90,10 +174,30 @@
         "Spatial-temporal alignment",
         "Role-specific feature construction",
         "Mechanism or validation analysis"
-      ]
+      ],
+      "product_ids": [
+        "MODIS/061/MOD09A1",
+        "MODIS/061/MOD13A1"
+      ],
+      "observation": "Surface reflectance, NDVI, EVI",
+      "variables": [
+        "Surface reflectance",
+        "NDVI",
+        "EVI"
+      ],
+      "unit_of_measurement": {
+        "primary_measurement": "Surface reflectance, NDVI, EVI",
+        "unit": "dimensionless"
+      },
+      "spatial_resolution": "500 m",
+      "temporal_unit": "8 and 16 days"
     },
     {
       "dataset_name": "NDVI vegetation-index time series",
+      "dataset_family": [
+        "modis",
+        "landsat"
+      ],
       "data_type": "Vegetation-index raster time series",
       "data_format": "Role-labeled raster or time-series data",
       "data_path": "Derived: NDVI from Landsat/MODIS",
@@ -105,7 +209,17 @@
         "Spatial-temporal alignment",
         "Role-specific feature construction",
         "Mechanism or validation analysis"
-      ]
+      ],
+      "observation": "NDVI",
+      "variables": [
+        "NDVI"
+      ],
+      "unit_of_measurement": {
+        "primary_measurement": "NDVI",
+        "unit": "dimensionless"
+      },
+      "spatial_resolution": "Source grid",
+      "temporal_unit": "Source acquisition interval"
     }
   ],
   "data_paths": [
@@ -123,6 +237,9 @@
         "role": "landsat_optical_input",
         "data_description": {
           "dataset_name": "Landsat Collection 2 Level-2 Surface Reflectance",
+          "dataset_family": [
+            "landsat"
+          ],
           "data_type": "Multispectral surface-reflectance image collection",
           "data_format": "Role-labeled raster or time-series data",
           "data_path": "GEE:LANDSAT/LC08/C02/T1_L2",
@@ -134,7 +251,28 @@
             "Spatial-temporal alignment",
             "Role-specific feature construction",
             "Mechanism or validation analysis"
-          ]
+          ],
+          "official_name": "USGS Landsat 8 Level 2, Collection 2, Tier 1",
+          "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/LANDSAT_LC08_C02_T1_L2",
+          "product_id": "LANDSAT/LC08/C02/T1_L2",
+          "data_source": "USGS",
+          "temporal_coverage": "Catalog snapshot: 2013-03-18 to 2026-06-22",
+          "catalog_bbox": [
+            -180.0,
+            -90.0,
+            180.0,
+            90.0
+          ],
+          "spatial_resolution": "30 m",
+          "temporal_unit": "16 day (revisit interval)",
+          "observation": "Surface reflectance",
+          "variables": [
+            "Surface reflectance"
+          ],
+          "unit_of_measurement": {
+            "primary_measurement": "Surface reflectance",
+            "unit": "dimensionless"
+          }
         },
         "data_path": "GEE:LANDSAT/LC08/C02/T1_L2"
       },
@@ -142,6 +280,9 @@
         "role": "modis_temporal_input",
         "data_description": {
           "dataset_name": "MODIS Terra Surface Reflectance / Vegetation Indices",
+          "dataset_family": [
+            "modis"
+          ],
           "data_type": "8-day MODIS surface-reflectance and vegetation-index composites",
           "data_format": "Role-labeled raster or time-series data",
           "data_path": "GEE:MODIS/061/MOD09A1; GEE:MODIS/061/MOD13A1",
@@ -153,7 +294,23 @@
             "Spatial-temporal alignment",
             "Role-specific feature construction",
             "Mechanism or validation analysis"
-          ]
+          ],
+          "product_ids": [
+            "MODIS/061/MOD09A1",
+            "MODIS/061/MOD13A1"
+          ],
+          "observation": "Surface reflectance, NDVI, EVI",
+          "variables": [
+            "Surface reflectance",
+            "NDVI",
+            "EVI"
+          ],
+          "unit_of_measurement": {
+            "primary_measurement": "Surface reflectance, NDVI, EVI",
+            "unit": "dimensionless"
+          },
+          "spatial_resolution": "500 m",
+          "temporal_unit": "8 and 16 days"
         },
         "data_path": "GEE:MODIS/061/MOD09A1; GEE:MODIS/061/MOD13A1"
       },
@@ -161,6 +318,10 @@
         "role": "vegetation_index_input",
         "data_description": {
           "dataset_name": "NDVI vegetation-index time series",
+          "dataset_family": [
+            "modis",
+            "landsat"
+          ],
           "data_type": "Vegetation-index raster time series",
           "data_format": "Role-labeled raster or time-series data",
           "data_path": "Derived: NDVI from Landsat/MODIS",
@@ -172,7 +333,17 @@
             "Spatial-temporal alignment",
             "Role-specific feature construction",
             "Mechanism or validation analysis"
-          ]
+          ],
+          "observation": "NDVI",
+          "variables": [
+            "NDVI"
+          ],
+          "unit_of_measurement": {
+            "primary_measurement": "NDVI",
+            "unit": "dimensionless"
+          },
+          "spatial_resolution": "Source grid",
+          "temporal_unit": "Source acquisition interval"
         },
         "data_path": "Derived: NDVI from Landsat/MODIS"
       }

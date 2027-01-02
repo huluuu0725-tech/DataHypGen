@@ -3,6 +3,10 @@
   "region_name": "Global terrestrial surfaces",
   "data_description": {
     "dataset_name": "NASADEM: NASA 30m Digital Elevation Model",
+    "dataset_family": [
+      "srtm",
+      "prism"
+    ],
     "spatial_coverage": {
       "region_name": "Global terrestrial surfaces",
       "coverage": "Global land areas between about 60 degrees north and 56 degrees south, the acquisition latitude band of the underlying radar mission; voids have been reduced using auxiliary elevation data."
@@ -21,14 +25,34 @@
     ],
     "unit_of_measurement": {
       "primary_measurement": "Elevation in meters, referenced to the EGM96 geoid",
-      "runtime_hint": "Use the `elevation` band in metres for terrain analysis. `swb` flags water bodies (0 land, 255 water) and should be masked before hydrological derivation; `num` records the source and count of contributing scenes, useful for judging local reliability. Voids have been filled from auxiliary data, so quality is not uniform across the grid."
+      "runtime_hint": "Use the `elevation` band in metres for terrain analysis. `swb` flags water bodies (0 land, 255 water) and should be masked before hydrological derivation; `num` records the source and count of contributing scenes, useful for judging local reliability. Voids have been filled from auxiliary data, so quality is not uniform across the grid.",
+      "unit": "m"
     },
     "data_source": "NASA; a reprocessing of SRTM radar data with auxiliary elevation input from ASTER GDEM, ICESat GLAS and PRISM",
     "gee_asset": {
       "id": "NASA/NASADEM_HGT/001",
       "type": "image_collection"
     },
-    "asset_provenance": "Anchor repointed from NASA/ASTER_GED/AG100_003 on 2026-08-28. The former anchor is a 100 m emissivity dataset that merely embeds a GDEM V002 elevation band, while the prompt claimed ASTER GDEM V003 at 30 m. No standalone ASTER GDEM exists in the Earth Engine catalog, so NASADEM stands in: it is 30 m, global, void-free, and incorporates ASTER GDEM as auxiliary input."
+    "asset_provenance": "Anchor repointed from NASA/ASTER_GED/AG100_003 on 2026-08-28. The former anchor is a 100 m emissivity dataset that merely embeds a GDEM V002 elevation band, while the prompt claimed ASTER GDEM V003 at 30 m. No standalone ASTER GDEM exists in the Earth Engine catalog, so NASADEM stands in: it is 30 m, global, void-free, and incorporates ASTER GDEM as auxiliary input.",
+    "data_path": "GEE:NASA/NASADEM_HGT/001",
+    "official_name": "NASADEM: NASA 30m Digital Elevation Model",
+    "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/NASA_NASADEM_HGT_001",
+    "product_id": "NASA/NASADEM_HGT/001",
+    "band_names": [
+      "elevation",
+      "num",
+      "swb"
+    ],
+    "catalog_bbox": [
+      -180.0,
+      -56.0,
+      180.0,
+      60.0
+    ],
+    "observation": "Surface elevation",
+    "variables": [
+      "Surface elevation"
+    ]
   },
   "data_path": "GEE:NASA/NASADEM_HGT/001"
 }

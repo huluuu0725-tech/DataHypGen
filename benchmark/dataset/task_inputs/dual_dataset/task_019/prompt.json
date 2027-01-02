@@ -6,115 +6,147 @@
     {
       "role": "climate_forcing",
       "data_description": {
-        "dataset_name": "NEX-GDDP-CMIP6 Downscaled Climate Projections",
-        "data_type": "Climate projection raster time series",
-        "data_format": "Google Earth Engine ImageCollection",
-        "data_path": "GEE:NASA/GDDP-CMIP6",
-        "gee_asset": {
-          "id": "NASA/GDDP-CMIP6",
-          "type": "image_collection"
-        },
-        "spatial_resolution": "0.25 degree",
-        "temporal_unit": "Daily images",
-        "temporal_coverage": "2014-2100 (SSP scenarios)",
-        "data_source": "NASA NEX-GDDP-CMIP6 (NASA Center for Climate Simulation)",
+        "dataset_name": "Seven EC-EARTH3-HR v3.1 dynamically downscaled global climate projections, RCP8.5, ~0.35 degree, driven by seven CMIP5 GCM boundary conditions",
+        "product_id": "benchmark:ec-earth3-hr-rcp85-seven-member",
+        "data_type": "Climate-model meteorological forcing raster time series",
+        "data_format": "Source climate-model gridded files",
+        "data_path": "External: seven-member EC-EARTH3-HR v3.1 RCP8.5 dynamically downscaled climate ensemble (source files must be supplied)",
+        "spatial_resolution": "0.35 degree",
+        "temporal_coverage": "Member-dependent historical and RCP8.5 projections",
+        "data_source": "Seven CMIP5 boundary-condition projections dynamically downscaled with EC-EARTH3-HR v3.1",
         "analytical_capabilities": [
-          "Downscaled CMIP6 precipitation and temperature",
-          "Scenario-based climate forcing",
-          "Long-term trend and anomaly analysis"
+          "Meteorological forcing feature construction",
+          "Ensemble comparison",
+          "Spatial and temporal aggregation"
         ],
         "spatial_coverage": {
           "region_name": "Global river-flood projection space",
-          "coverage": "Catalog coverage intersected with Global river-flood projection space."
+          "coverage": "Global mapped river network within the documented product domain"
+        },
+        "observation": "Meteorological forcing",
+        "variables": [
+          "Meteorological forcing"
+        ],
+        "unit_of_measurement": {
+          "primary_measurement": "Meteorological forcing",
+          "unit": "Variable-specific model units"
         }
       },
-      "data_path": "GEE:NASA/GDDP-CMIP6"
+      "data_path": "External: seven-member EC-EARTH3-HR v3.1 RCP8.5 dynamically downscaled climate ensemble (source files must be supplied)"
     },
     {
       "role": "flood_simulation",
       "data_description": {
-        "dataset_name": "JRC CEMS-GLOFAS Global River Flood Hazard Maps v2.1.2",
-        "data_type": "Modelled river flood inundation depth raster tiles",
-        "data_format": "Local GeoTIFF tile directory with tile_extents.geojson",
-        "data_path": "LOCAL:datasets/rc_flood_hazard/RP100",
-        "local_asset": {
-          "root": "datasets/rc_flood_hazard",
-          "tile_directory": "datasets/rc_flood_hazard/RP100",
-          "tile_index": "datasets/rc_flood_hazard/tile_extents.geojson",
-          "return_period": "RP100",
-          "tile_count": 271
-        },
-        "spatial_resolution": "3 arc seconds (~90 m)",
-        "temporal_unit": "Static return-period hazard scenario",
-        "temporal_coverage": "No event time axis; RP100 flood-depth scenario",
-        "data_source": "European Commission Joint Research Centre / Copernicus Emergency Management Service GloFAS",
+        "dataset_name": "Dottori et al. (2016) global river flood hazard maps, 30 arc-second (~1 km), RP10/20/50/100/200/500, present climate, unprotected, upstream area >5000 km2",
+        "product_id": "benchmark:dottori2016-global-flood-hazard-30arcsec-rp10-500",
+        "data_type": "Modelled river flood inundation depth and extent raster maps",
+        "data_format": "Source gridded hazard maps",
+        "data_path": "External: Dottori et al. 2016 global river flood hazard maps 30 arc-second RP10/20/50/100/200/500 (source files must be supplied)",
+        "spatial_resolution": "30 arc seconds (~1 km)",
+        "temporal_coverage": "Present-climate static hazard scenarios; no event chronology",
+        "return_periods_years": [
+          10,
+          20,
+          50,
+          100,
+          200,
+          500
+        ],
+        "upstream_area_threshold_km2": 5000,
+        "flood_protection": "Not represented",
+        "data_source": "Dottori et al. (2016) global river flood hazard maps",
         "analytical_capabilities": [
-          "Modelled river flood inundation depth",
-          "100-year return-period hazard analysis",
-          "Global flood-depth tile aggregation"
+          "Return-period hazard comparison",
+          "Inundation extent and depth aggregation",
+          "Spatial support harmonization"
         ],
         "spatial_coverage": {
           "region_name": "Global river-flood projection space",
-          "coverage": "Catalog coverage intersected with Global river-flood projection space."
-        }
+          "coverage": "Global mapped river network within the documented product domain"
+        },
+        "observation": "Flood depth and extent",
+        "variables": [
+          "Flood depth and extent"
+        ],
+        "unit_of_measurement": {
+          "primary_measurement": "Flood depth and extent",
+          "unit": "m and inundation mask"
+        },
+        "temporal_unit": "Static return-period scenarios"
       },
-      "data_path": "LOCAL:datasets/rc_flood_hazard/RP100"
+      "data_path": "External: Dottori et al. 2016 global river flood hazard maps 30 arc-second RP10/20/50/100/200/500 (source files must be supplied)"
     }
   ],
   "data_descriptions": [
     {
-      "dataset_name": "NEX-GDDP-CMIP6 Downscaled Climate Projections",
-      "data_type": "Climate projection raster time series",
-      "data_format": "Google Earth Engine ImageCollection",
-      "data_path": "GEE:NASA/GDDP-CMIP6",
-      "gee_asset": {
-        "id": "NASA/GDDP-CMIP6",
-        "type": "image_collection"
-      },
-      "spatial_resolution": "0.25 degree",
-      "temporal_unit": "Daily images",
-      "temporal_coverage": "2014-2100 (SSP scenarios)",
-      "data_source": "NASA NEX-GDDP-CMIP6 (NASA Center for Climate Simulation)",
+      "dataset_name": "Seven EC-EARTH3-HR v3.1 dynamically downscaled global climate projections, RCP8.5, ~0.35 degree, driven by seven CMIP5 GCM boundary conditions",
+      "product_id": "benchmark:ec-earth3-hr-rcp85-seven-member",
+      "data_type": "Climate-model meteorological forcing raster time series",
+      "data_format": "Source climate-model gridded files",
+      "data_path": "External: seven-member EC-EARTH3-HR v3.1 RCP8.5 dynamically downscaled climate ensemble (source files must be supplied)",
+      "spatial_resolution": "0.35 degree",
+      "temporal_coverage": "Member-dependent historical and RCP8.5 projections",
+      "data_source": "Seven CMIP5 boundary-condition projections dynamically downscaled with EC-EARTH3-HR v3.1",
       "analytical_capabilities": [
-        "Downscaled CMIP6 precipitation and temperature",
-        "Scenario-based climate forcing",
-        "Long-term trend and anomaly analysis"
+        "Meteorological forcing feature construction",
+        "Ensemble comparison",
+        "Spatial and temporal aggregation"
       ],
       "spatial_coverage": {
         "region_name": "Global river-flood projection space",
-        "coverage": "Catalog coverage intersected with Global river-flood projection space."
+        "coverage": "Global mapped river network within the documented product domain"
+      },
+      "observation": "Meteorological forcing",
+      "variables": [
+        "Meteorological forcing"
+      ],
+      "unit_of_measurement": {
+        "primary_measurement": "Meteorological forcing",
+        "unit": "Variable-specific model units"
       }
     },
     {
-      "dataset_name": "JRC CEMS-GLOFAS Global River Flood Hazard Maps v2.1.2",
-      "data_type": "Modelled river flood inundation depth raster tiles",
-      "data_format": "Local GeoTIFF tile directory with tile_extents.geojson",
-      "data_path": "LOCAL:datasets/rc_flood_hazard/RP100",
-      "local_asset": {
-        "root": "datasets/rc_flood_hazard",
-        "tile_directory": "datasets/rc_flood_hazard/RP100",
-        "tile_index": "datasets/rc_flood_hazard/tile_extents.geojson",
-        "return_period": "RP100",
-        "tile_count": 271
-      },
-      "spatial_resolution": "3 arc seconds (~90 m)",
-      "temporal_unit": "Static return-period hazard scenario",
-      "temporal_coverage": "No event time axis; RP100 flood-depth scenario",
-      "data_source": "European Commission Joint Research Centre / Copernicus Emergency Management Service GloFAS",
+      "dataset_name": "Dottori et al. (2016) global river flood hazard maps, 30 arc-second (~1 km), RP10/20/50/100/200/500, present climate, unprotected, upstream area >5000 km2",
+      "product_id": "benchmark:dottori2016-global-flood-hazard-30arcsec-rp10-500",
+      "data_type": "Modelled river flood inundation depth and extent raster maps",
+      "data_format": "Source gridded hazard maps",
+      "data_path": "External: Dottori et al. 2016 global river flood hazard maps 30 arc-second RP10/20/50/100/200/500 (source files must be supplied)",
+      "spatial_resolution": "30 arc seconds (~1 km)",
+      "temporal_coverage": "Present-climate static hazard scenarios; no event chronology",
+      "return_periods_years": [
+        10,
+        20,
+        50,
+        100,
+        200,
+        500
+      ],
+      "upstream_area_threshold_km2": 5000,
+      "flood_protection": "Not represented",
+      "data_source": "Dottori et al. (2016) global river flood hazard maps",
       "analytical_capabilities": [
-        "Modelled river flood inundation depth",
-        "100-year return-period hazard analysis",
-        "Global flood-depth tile aggregation"
+        "Return-period hazard comparison",
+        "Inundation extent and depth aggregation",
+        "Spatial support harmonization"
       ],
       "spatial_coverage": {
         "region_name": "Global river-flood projection space",
-        "coverage": "Catalog coverage intersected with Global river-flood projection space."
-      }
+        "coverage": "Global mapped river network within the documented product domain"
+      },
+      "observation": "Flood depth and extent",
+      "variables": [
+        "Flood depth and extent"
+      ],
+      "unit_of_measurement": {
+        "primary_measurement": "Flood depth and extent",
+        "unit": "m and inundation mask"
+      },
+      "temporal_unit": "Static return-period scenarios"
     }
   ],
   "data_paths": [
-    "GEE:NASA/GDDP-CMIP6",
-    "LOCAL:datasets/rc_flood_hazard/RP100"
+    "External: seven-member EC-EARTH3-HR v3.1 RCP8.5 dynamically downscaled climate ensemble (source files must be supplied)",
+    "External: Dottori et al. 2016 global river flood hazard maps 30 arc-second RP10/20/50/100/200/500 (source files must be supplied)"
   ],
   "anchor_asset": {
     "id": "COMPOSITE:dual_dataset/task_019:composite_observation",
@@ -125,59 +157,75 @@
       {
         "role": "climate_forcing",
         "data_description": {
-          "dataset_name": "NEX-GDDP-CMIP6 Downscaled Climate Projections",
-          "data_type": "Climate projection raster time series",
-          "data_format": "Google Earth Engine ImageCollection",
-          "data_path": "GEE:NASA/GDDP-CMIP6",
-          "gee_asset": {
-            "id": "NASA/GDDP-CMIP6",
-            "type": "image_collection"
-          },
-          "spatial_resolution": "0.25 degree",
-          "temporal_unit": "Daily images",
-          "temporal_coverage": "2014-2100 (SSP scenarios)",
-          "data_source": "NASA NEX-GDDP-CMIP6 (NASA Center for Climate Simulation)",
+          "dataset_name": "Seven EC-EARTH3-HR v3.1 dynamically downscaled global climate projections, RCP8.5, ~0.35 degree, driven by seven CMIP5 GCM boundary conditions",
+          "product_id": "benchmark:ec-earth3-hr-rcp85-seven-member",
+          "data_type": "Climate-model meteorological forcing raster time series",
+          "data_format": "Source climate-model gridded files",
+          "data_path": "External: seven-member EC-EARTH3-HR v3.1 RCP8.5 dynamically downscaled climate ensemble (source files must be supplied)",
+          "spatial_resolution": "0.35 degree",
+          "temporal_coverage": "Member-dependent historical and RCP8.5 projections",
+          "data_source": "Seven CMIP5 boundary-condition projections dynamically downscaled with EC-EARTH3-HR v3.1",
           "analytical_capabilities": [
-            "Downscaled CMIP6 precipitation and temperature",
-            "Scenario-based climate forcing",
-            "Long-term trend and anomaly analysis"
+            "Meteorological forcing feature construction",
+            "Ensemble comparison",
+            "Spatial and temporal aggregation"
           ],
           "spatial_coverage": {
             "region_name": "Global river-flood projection space",
-            "coverage": "Catalog coverage intersected with Global river-flood projection space."
+            "coverage": "Global mapped river network within the documented product domain"
+          },
+          "observation": "Meteorological forcing",
+          "variables": [
+            "Meteorological forcing"
+          ],
+          "unit_of_measurement": {
+            "primary_measurement": "Meteorological forcing",
+            "unit": "Variable-specific model units"
           }
         },
-        "data_path": "GEE:NASA/GDDP-CMIP6"
+        "data_path": "External: seven-member EC-EARTH3-HR v3.1 RCP8.5 dynamically downscaled climate ensemble (source files must be supplied)"
       },
       {
         "role": "flood_simulation",
         "data_description": {
-          "dataset_name": "JRC CEMS-GLOFAS Global River Flood Hazard Maps v2.1.2",
-          "data_type": "Modelled river flood inundation depth raster tiles",
-          "data_format": "Local GeoTIFF tile directory with tile_extents.geojson",
-          "data_path": "LOCAL:datasets/rc_flood_hazard/RP100",
-          "local_asset": {
-            "root": "datasets/rc_flood_hazard",
-            "tile_directory": "datasets/rc_flood_hazard/RP100",
-            "tile_index": "datasets/rc_flood_hazard/tile_extents.geojson",
-            "return_period": "RP100",
-            "tile_count": 271
-          },
-          "spatial_resolution": "3 arc seconds (~90 m)",
-          "temporal_unit": "Static return-period hazard scenario",
-          "temporal_coverage": "No event time axis; RP100 flood-depth scenario",
-          "data_source": "European Commission Joint Research Centre / Copernicus Emergency Management Service GloFAS",
+          "dataset_name": "Dottori et al. (2016) global river flood hazard maps, 30 arc-second (~1 km), RP10/20/50/100/200/500, present climate, unprotected, upstream area >5000 km2",
+          "product_id": "benchmark:dottori2016-global-flood-hazard-30arcsec-rp10-500",
+          "data_type": "Modelled river flood inundation depth and extent raster maps",
+          "data_format": "Source gridded hazard maps",
+          "data_path": "External: Dottori et al. 2016 global river flood hazard maps 30 arc-second RP10/20/50/100/200/500 (source files must be supplied)",
+          "spatial_resolution": "30 arc seconds (~1 km)",
+          "temporal_coverage": "Present-climate static hazard scenarios; no event chronology",
+          "return_periods_years": [
+            10,
+            20,
+            50,
+            100,
+            200,
+            500
+          ],
+          "upstream_area_threshold_km2": 5000,
+          "flood_protection": "Not represented",
+          "data_source": "Dottori et al. (2016) global river flood hazard maps",
           "analytical_capabilities": [
-            "Modelled river flood inundation depth",
-            "100-year return-period hazard analysis",
-            "Global flood-depth tile aggregation"
+            "Return-period hazard comparison",
+            "Inundation extent and depth aggregation",
+            "Spatial support harmonization"
           ],
           "spatial_coverage": {
             "region_name": "Global river-flood projection space",
-            "coverage": "Catalog coverage intersected with Global river-flood projection space."
-          }
+            "coverage": "Global mapped river network within the documented product domain"
+          },
+          "observation": "Flood depth and extent",
+          "variables": [
+            "Flood depth and extent"
+          ],
+          "unit_of_measurement": {
+            "primary_measurement": "Flood depth and extent",
+            "unit": "m and inundation mask"
+          },
+          "temporal_unit": "Static return-period scenarios"
         },
-        "data_path": "LOCAL:datasets/rc_flood_hazard/RP100"
+        "data_path": "External: Dottori et al. 2016 global river flood hazard maps 30 arc-second RP10/20/50/100/200/500 (source files must be supplied)"
       }
     ],
     "combination_contract": {
@@ -187,15 +235,15 @@
         "flood_simulation"
       ],
       "component_count": 2,
-      "alignment": "Both required roles must be represented in the same declared spatial or temporal support.",
+      "alignment": "Harmonize spatial support; static hazard maps have a return-period axis rather than event dates. Climate forcing and baseline hazard must both be represented; any hydrological transformation must be explicitly documented.",
       "supplement_policy": "Additional data may be added only as optional context or validation and cannot replace a required role."
     }
   },
   "anchor_asset_id": "COMPOSITE:dual_dataset/task_019:composite_observation",
   "anchor_asset_type": "composite_observation",
   "anchor_components": [
-    "GEE:NASA/GDDP-CMIP6",
-    "LOCAL:datasets/rc_flood_hazard/RP100"
+    "External: seven-member EC-EARTH3-HR v3.1 RCP8.5 dynamically downscaled climate ensemble (source files must be supplied)",
+    "External: Dottori et al. 2016 global river flood hazard maps 30 arc-second RP10/20/50/100/200/500 (source files must be supplied)"
   ],
   "hard_constraints": {
     "required_roles": [

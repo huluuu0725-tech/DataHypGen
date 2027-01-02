@@ -1,8 +1,11 @@
 {
   "system": "You are an intelligent geography pattern discovery agent that autonomously explores geographic data to identify novel patterns and regularities.",
-  "region_name": "Global (to be scoped during reference-space construction)",
+  "region_name": "Global",
   "data_description": {
     "dataset_name": "MODIS Snow Cover Daily (MOD10A1 C061)",
+    "dataset_family": [
+      "modis"
+    ],
     "data_type": "ImageCollection",
     "data_format": "Google Earth Engine ImageCollection asset",
     "data_path": "GEE:MODIS/061/MOD10A1",
@@ -17,11 +20,41 @@
       "Snow cover phenology and seasonal dynamics analysis",
       "Snow line elevation and melt onset detection",
       "NDSI-based snow cover fraction estimation"
-    ]
+    ],
+    "official_name": "MOD10A1.061 Terra Snow Cover Daily Global 500m",
+    "catalog_url": "https://developers.google.com/earth-engine/datasets/catalog/MODIS_061_MOD10A1",
+    "product_id": "MODIS/061/MOD10A1",
+    "data_source": "NASA NSIDC DAAC at CIRES",
+    "temporal_coverage": "Catalog snapshot: 2000-02-24 to 2026-07-04",
+    "band_names": [
+      "NDSI_Snow_Cover",
+      "NDSI_Snow_Cover_Basic_QA",
+      "NDSI_Snow_Cover_Algorithm_Flags_QA",
+      "NDSI",
+      "Snow_Albedo_Daily_Tile",
+      "orbit_pnt",
+      "granule_pnt",
+      "NDSI_Snow_Cover_Class",
+      "Snow_Albedo_Daily_Tile_Class"
+    ],
+    "catalog_bbox": [
+      -180.0,
+      -90.0,
+      180.0,
+      90.0
+    ],
+    "temporal_unit": "1 day (cadence)",
+    "observation": "NDSI snow cover",
+    "variables": [
+      "NDSI snow cover"
+    ],
+    "unit_of_measurement": {
+      "primary_measurement": "NDSI snow cover",
+      "unit": "index scaled 0–100, plus flags"
+    },
+    "spatial_coverage": {
+      "region_name": "Global"
+    }
   },
-  "data_path": "GEE:MODIS/061/MOD10A1",
-  "provenance": {
-    "refilled": "2026-10-01",
-    "note": "Placeholder input card for refilled slot; region scoping pending.; 2026-10-06: structured GEE asset binding backfilled; asset existence verified via live Earth Engine probe (ee.ImageCollection/Image.getInfo); 2026-10-27: analytical_capabilities backfilled to satisfy the shared literature query contract (dataset_name_and_first_two_capabilities_v1); dataset identity and asset binding unchanged."
-  }
+  "data_path": "GEE:MODIS/061/MOD10A1"
 }
