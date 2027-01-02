@@ -112,8 +112,8 @@ python scripts/summarize.py --result x=results/x --result y=results/y --referenc
 | `dataset/task_groups.json`、`dataset/task_inputs/` | 203 个任务，单数据集 96 个，双数据集 56 个，三数据集 51 个 |
 | `dataset/seed_papers.json` | 按 `task_id` 查询种子论文。每个任务一条记录，评审时排除当前任务的种子论文 |
 | `dataset/local/` | 对应两个任务的本地观测文件，分别为 GFM 和 MTBS。提交方另行声明的相对本地路径按工作目录解析 |
-| `graph/graph.json`、`graph/relations.json` | 10,229 篇去重论文及其研究信息、产品关系 |
-| `graph/grouped_reference_graph_v2.json` | 已发布的评分索引。27,620 条任务与研究实例关联，涉及 10,017 篇论文、17,114 个产品 |
+| `graph/graph.json`、`graph/relations.json` | 10,224 条论文记录及其研究信息、产品关系 |
+| `graph/grouped_reference_graph_v2.json` | 已发布的评分索引。27,847 条任务与研究实例关联，涉及 10,099 篇论文、17,143 个产品 |
 | `resource_check/data/` | 独立的数据产品目录、观测元数据、函数索引和工具说明 |
 | `semantic_retrieval_config.json`、`configs/resource_check.yaml` | 评审、检索和资源核验配置 |
 | `DEPTH_REVIEW_PROMPT_V1.md`、`depth_rubric_v1.json` | 深度评审提示和分档依据 |
